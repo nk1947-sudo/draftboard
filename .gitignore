@@ -4,3 +4,7 @@ data/
 .vercel/
 .claude/
 VIDEO_SCRIPT.md
+coverage/
+playwright-report/
+test-results/
+.e2e/

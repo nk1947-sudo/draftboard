@@ -50,7 +50,13 @@ export const share = z.object({ email, role: role.default('viewer') }).strict();
 export const transfer = z.object({ userId: z.number().int().positive() }).strict();
 export const exportQuery = z.object({ format: z.enum(['txt', 'md', 'html', 'docx']) });
 
-export const docParams = z.object({ id: z.string().min(1).max(64).regex(/^[\w-]+$/, 'Invalid document id') });
+export const docParams = z.object({
+  id: z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(/^[\w-]+$/, 'Invalid document id'),
+});
 export const idParam = (key) => z.object({ [key]: z.coerce.number().int().positive() });
 export const emailParam = z.object({ email });
 export const sessionParam = z.object({ sessionId: z.string().uuid() });

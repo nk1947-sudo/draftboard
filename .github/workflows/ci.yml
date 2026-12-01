@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Lint, format, unit and integration tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run format:check
+      - name: Tests with coverage (fails below 80% lines or functions)
+        run: npm run test:coverage
+      - name: Production configuration is validated at startup
+        run: |
+          node -e "import('./src/config.js').then(({ loadConfig }) => { const c = loadConfig({ NODE_ENV: 'production' }); if (c.seedDemo) process.exit(1); })"
+          ! NODE_ENV=production PORT=not-a-port node server.js
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Fail on high or critical advisories in runtime dependencies
+        run: npm run audit
+
+  e2e:
+    name: End-to-end tests (Playwright)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+
+  docker:
+    name: Container image builds and passes its health check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t draftboard:ci .
+      - name: Start the container and wait for readiness
+        run: |
+          docker run -d --name draftboard -p 3000:3000 draftboard:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:3000/api/ready; then exit 0; fi
+            sleep 1
+          done
+          docker logs draftboard
+          exit 1

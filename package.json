@@ -1,7 +1,7 @@
 {
   "name": "draftboard",
-  "version": "1.0.0",
-  "description": "Lightweight collaborative document editor: rich text, file import, role-based sharing.",
+  "version": "2.0.0",
+  "description": "Shared document editor with role-based sharing, version history, import and export.",
   "type": "module",
   "private": true,
   "engines": {
@@ -10,7 +10,17 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node --test"
+    "test": "node --test \"test/**/*.test.js\"",
+    "test:unit": "node --test \"test/unit/*.test.js\"",
+    "test:integration": "node --test \"test/integration/*.test.js\"",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-coverage-lines=80 --test-coverage-functions=80 \"test/**/*.test.js\"",
+    "test:e2e": "playwright test",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "audit": "npm audit --omit=dev --audit-level=high",
+    "vendor": "node scripts/vendor.js",
+    "check": "npm run lint && npm run format:check && npm test"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",
@@ -26,6 +36,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.65.2",
     "eslint": "^10.16.0",

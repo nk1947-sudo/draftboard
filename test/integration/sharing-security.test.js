@@ -80,12 +80,68 @@ test('share input is validated', async () => {
   assert.equal((await alice.delete(`${shares}/abc`)).status, 400);
 });
 
+test('with email delivery on, an invitation only becomes access after the address is confirmed', async () => {
+  const strict = await startApp({ invitesRequireVerifiedEmail: true });
+  try {
+    const owner = await strict.as('alice');
+    const id = (await owner.post('/documents', { title: 'Sensitive' })).body.id;
+    await owner.put(`/documents/${id}/shares`, { email: 'invitee@example.com', role: 'editor' });
+
+    // Someone registers the invited address. Until they prove they control it, they get nothing.
+    const invitee = strict.client();
+    await invitee.post('/auth/register', {
+      name: 'Invitee',
+      email: 'invitee@example.com',
+      password: 'not-yet-verified-1',
+    });
+    assert.equal((await invitee.get(`/documents/${id}`)).status, 404);
+    assert.equal((await owner.get(`/documents/${id}`)).body.invitations.length, 1);
+
+    const token = /token=([\w-]+)/.exec(strict.mailer.outbox.findLast((m) => m.kind === 'email_verify').text)[1];
+    assert.equal((await strict.client().post('/auth/verify-email', { token })).status, 200);
+    assert.equal((await invitee.get(`/documents/${id}`)).body.role, 'editor');
+    assert.deepEqual((await owner.get(`/documents/${id}`)).body.invitations, []);
+  } finally {
+    await strict.close();
+  }
+});
+
+test('viewers and editors do not see invited email addresses in the activity log', async () => {
+  const id = await create(alice, { title: 'Private invites' });
+  const path = `/documents/${id}`;
+  await alice.put(`${path}/shares`, { email: 'bob@example.com', role: 'editor' });
+  await alice.put(`${path}/shares`, { email: 'secret-invitee@example.com', role: 'viewer' });
+  const forOwner = JSON.stringify((await alice.get(`${path}/activity`)).body);
+  const forEditor = JSON.stringify((await bob.get(`${path}/activity`)).body);
+  assert.ok(forOwner.includes('secret-invitee@example.com'));
+  assert.ok(!forEditor.includes('secret-invitee@example.com'));
+  assert.ok(forEditor.includes('shared'), 'other activity is still visible');
+});
+
+test('sharing is rate limited per user, because every share can send an email', async () => {
+  const limited = await startApp({ limits: { sharePerUser: { limit: 2, windowSec: 3600 } } });
+  try {
+    const owner = await limited.as('alice');
+    const id = (await owner.post('/documents', {})).body.id;
+    assert.equal((await owner.put(`/documents/${id}/shares`, { email: 'a@example.com' })).status, 200);
+    assert.equal((await owner.put(`/documents/${id}/shares`, { email: 'b@example.com' })).status, 200);
+    const third = await owner.put(`/documents/${id}/shares`, { email: 'c@example.com' });
+    assert.equal(third.status, 429);
+    assert.equal(limited.mailer.outbox.filter((m) => m.kind === 'invitation').length, 2);
+  } finally {
+    await limited.close();
+  }
+});
+
 test('inviting an email with no account: pending invitation becomes access on registration', async () => {
   const id = await create(alice, { title: 'For the new hire' });
   const path = `/documents/${id}`;
   const invited = await alice.put(`${path}/shares`, { email: 'newhire@example.com', role: 'editor' });
   assert.deepEqual(invited.body, { type: 'invitation', email: 'newhire@example.com', role: 'editor' });
-  assert.deepEqual((await alice.get(path)).body.invitations.map((i) => [i.email, i.role]), [['newhire@example.com', 'editor']]);
+  assert.deepEqual(
+    (await alice.get(path)).body.invitations.map((i) => [i.email, i.role]),
+    [['newhire@example.com', 'editor']],
+  );
   assert.ok(app.mailer.outbox.some((m) => m.to === 'newhire@example.com' && m.subject.includes('invited you')));
 
   // A second invitation that is revoked must not turn into access.
@@ -191,7 +247,7 @@ test('forged, tampered and guessed session cookies are rejected', async () => {
 
 // ---------- IDOR / privilege escalation ----------
 
-test('a user with no access cannot reach any operation on someone else\'s document (IDOR)', async () => {
+test("a user with no access cannot reach any operation on someone else's document (IDOR)", async () => {
   const id = await create(alice, { title: 'Confidential', content: '<p>secret plan</p>' });
   await alice.patch(`/documents/${id}`, { content: '<p>secret plan v2</p>', version: 1 });
   const path = `/documents/${id}`;
@@ -221,7 +277,15 @@ test('a user with no access cannot reach any operation on someone else\'s docume
   const doc = (await alice.get(path)).body;
   assert.deepEqual([doc.title, doc.content, doc.collaborators.length], ['Confidential', '<p>secret plan v2</p>', 1]);
   // And it never shows up in the attacker's lists or search.
-  for (const query of ['view=all', 'view=shared', 'view=recent', 'view=starred', 'view=trash', 'q=secret', 'q=Confidential']) {
+  for (const query of [
+    'view=all',
+    'view=shared',
+    'view=recent',
+    'view=starred',
+    'view=trash',
+    'q=secret',
+    'q=Confidential',
+  ]) {
     assert.ok(!(await carol.get(`/documents?${query}`)).body.items.some((d) => d.id === id), query);
   }
 });
@@ -294,7 +358,11 @@ test('CSRF: cross-site origins are refused even with a valid token', async () =>
   assert.equal(loginCsrf.status, 403);
   assert.equal((await send({ origin: app.origin })).status, 200, 'same-origin requests pass');
   // Uploads are multipart "simple requests", the classic CSRF vector. They need the token too.
-  const upload = await fetch(`${app.origin}/api/documents/import`, { method: 'POST', headers: { cookie: alice.cookie }, body: fileForm('x.txt', 'hi', 'text/plain') });
+  const upload = await fetch(`${app.origin}/api/documents/import`, {
+    method: 'POST',
+    headers: { cookie: alice.cookie },
+    body: fileForm('x.txt', 'hi', 'text/plain'),
+  });
   assert.equal(upload.status, 403);
 });
 
@@ -331,7 +399,11 @@ test('stored XSS: hostile HTML is neutralised on every write path', async () => 
 test('a hostile title is stored as text and escaped in HTML export', async () => {
   const title = '<img src=x onerror=alert(1)>"\'--';
   const id = await create(alice, { title });
-  assert.equal((await alice.get(`/documents/${id}`)).body.title, title, 'titles are data; the client renders them as text');
+  assert.equal(
+    (await alice.get(`/documents/${id}`)).body.title,
+    title,
+    'titles are data; the client renders them as text',
+  );
   const html = (await alice.get(`/documents/${id}/export?format=html`)).body.toString();
   assert.match(html, /<title>&lt;img src=x onerror=alert\(1\)&gt;&quot;'--<\/title>/);
   const disposition = (await alice.get(`/documents/${id}/export?format=txt`)).headers.get('content-disposition');

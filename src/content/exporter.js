@@ -43,7 +43,13 @@ export function toSemanticHtml(html) {
   );
 }
 
-const safeFilename = (title) => title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) || 'document';
+const safeFilename = (title) =>
+  title
+    // eslint-disable-next-line no-control-regex -- control characters are what must be removed here
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 100) || 'document';
 
 function standaloneHtml(title, body) {
   return `<!doctype html>

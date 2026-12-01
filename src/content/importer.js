@@ -42,7 +42,7 @@ export function inspectZip(buffer) {
 function decodeText(buffer) {
   if (buffer.includes(0)) fail(400, 'invalid_file', 'That file does not look like plain text.');
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(buffer).replace(/^﻿/, '');
+    return new TextDecoder('utf-8', { fatal: true }).decode(buffer).replace(/^\uFEFF/, '');
   } catch {
     fail(400, 'invalid_file', 'That file is not valid UTF-8 text.');
   }
@@ -70,7 +70,9 @@ export async function fileToHtml({ originalname, mimetype, buffer }, limits) {
     }
     try {
       // mammoth drops underline unless it is mapped explicitly.
-      return { title, html: (await mammoth.convertToHtml({ buffer }, { styleMap: ['u => u'] })).value };
+      // Images are not supported, so they are dropped here instead of being inlined as base64.
+      const options = { styleMap: ['u => u'], convertImage: mammoth.images.imgElement(async () => ({ src: '' })) };
+      return { title, html: (await mammoth.convertToHtml({ buffer }, options)).value };
     } catch {
       fail(400, 'invalid_file', unreadable);
     }

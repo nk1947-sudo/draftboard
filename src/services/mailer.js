@@ -1,5 +1,8 @@
 /**
- * Outbound email behind one small interface: send({ to, subject, text }).
+ * Outbound email behind one small interface: send({ kind, to, subject, text }).
+ * send() never throws: a mail outage must not fail the request that triggered it, and must not
+ * make requests for existing accounts behave differently from requests for unknown ones.
+ * Logs carry only the kind of message, never the subject, recipient or body.
  *
  * - Production with RESEND_API_KEY + MAIL_FROM: delivered through the Resend HTTP API.
  * - Production without them: nothing is sent and a warning is logged (without the message body,
@@ -12,29 +15,35 @@ export function createMailer(config, logger) {
 
   if (resendApiKey) {
     return {
-      async send({ to, subject, text }) {
-        const res = await fetch('https://api.resend.com/emails', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${resendApiKey}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ from, to, subject, text }),
-        });
-        if (!res.ok) logger.error('mail_send_failed', { status: res.status, subject });
-        else logger.info('mail_sent', { subject });
+      async send({ kind, to, subject, text }) {
+        try {
+          const res = await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${resendApiKey}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ from, to, subject, text }),
+            signal: AbortSignal.timeout(8000),
+          });
+          if (!res.ok) logger.error('mail_send_failed', { kind, status: res.status });
+          else logger.info('mail_sent', { kind });
+        } catch (err) {
+          logger.error('mail_send_failed', { kind, errorMessage: err.message });
+        }
       },
     };
   }
 
   if (config.isProd) {
     return {
-      async send({ subject }) {
-        logger.warn('mail_not_configured', { subject, hint: 'Set RESEND_API_KEY and MAIL_FROM to deliver email' });
+      async send({ kind }) {
+        logger.warn('mail_not_configured', { kind, hint: 'Set RESEND_API_KEY and MAIL_FROM to deliver email' });
       },
     };
   }
 
   return {
-    async send({ to, subject, text }) {
-      logger.info('mail_dev_preview', { to, subject, text });
+    // Development only: prints the whole message, including its link, so flows can be followed locally.
+    async send({ kind, to, subject, text }) {
+      logger.info('mail_dev_preview', { kind, to, subject, text });
     },
   };
 }

@@ -1,0 +1,14 @@
+node_modules
+data
+.env
+.git
+.github
+.e2e
+coverage
+test-results
+playwright-report
+e2e
+test
+docs
+samples
+*.md

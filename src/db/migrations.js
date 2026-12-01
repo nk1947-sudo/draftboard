@@ -154,9 +154,13 @@ export async function migrate(db, logger) {
         'write',
       );
     } catch (err) {
-      if ((await applied()).has(migration.id)) continue;
-      throw new Error(`Migration ${migration.id} (${migration.name}) failed: ${err.message}`, { cause: err });
+      // Lost a race with another instance that applied it first. Anything else is a real failure.
+      if (!(await applied()).has(migration.id)) {
+        throw new Error(`Migration ${migration.id} (${migration.name}) failed: ${err.message}`, { cause: err });
+      }
     }
+    // Data backfills run outside the schema transaction, so they are written to be idempotent
+    // and are run by every instance that sees the migration land, winner or not.
     await migration.after?.(db);
     logger?.info('migration_applied', { id: migration.id, name: migration.name });
   }

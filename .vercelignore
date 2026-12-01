@@ -1,3 +1,10 @@
 node_modules
 data
 .env
+.e2e
+coverage
+test-results
+playwright-report
+e2e
+test
+docs

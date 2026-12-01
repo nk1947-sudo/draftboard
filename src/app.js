@@ -23,7 +23,12 @@ const STARTED_AT = Date.now();
  * `db` may be a client or a promise of one: the serverless entry point has to export the app
  * synchronously while the database is still connecting.
  */
-export function createApp({ config, db, logger = createLogger(config.logLevel), mailer = createMailer(config, logger) }) {
+export function createApp({
+  config,
+  db,
+  logger = createLogger(config.logLevel),
+  mailer = createMailer(config, logger),
+}) {
   const cookie = sessionCookie(config);
 
   // Services are built once the database is ready and reused for every request.
@@ -32,13 +37,21 @@ export function createApp({ config, db, logger = createLogger(config.logLevel), 
     return {
       db: client,
       auth: createAuthService({ db: client, config, mailer, limiter, logger }),
-      docs: createDocumentService({ db: client, config, mailer, logger }),
+      docs: createDocumentService({ db: client, config, mailer, limiter, logger }),
     };
   });
   // A failed connection is reported by /api/ready and by the first request, not as an unhandled rejection.
   ready.catch((err) => logger.error('database_unavailable', { errorMessage: err.message }));
   const lazy = (name) =>
-    new Proxy({}, { get: (_, method) => async (...args) => (await ready)[name][method](...args) });
+    new Proxy(
+      {},
+      {
+        get:
+          (_, method) =>
+          async (...args) =>
+            (await ready)[name][method](...args),
+      },
+    );
   const auth = lazy('auth');
   const docs = lazy('docs');
 
@@ -100,7 +113,8 @@ export function createApp({ config, db, logger = createLogger(config.logLevel), 
     }
   });
 
-  api.use(express.json({ limit: '1mb' }));
+  // Above the 500,000 character document limit even when the content is mostly multi-byte or escaped.
+  api.use(express.json({ limit: '2mb' }));
   api.use(cookieParser());
   api.use(loadSession(auth, cookie));
   api.use(csrfProtection);

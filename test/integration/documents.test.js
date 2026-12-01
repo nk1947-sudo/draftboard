@@ -30,7 +30,11 @@ test('create, read, rename, save and reopen a document', async () => {
   assert.equal(saved.body.updatedByName, 'Alice Chen');
 
   const renamed = await alice.patch(path, { title: '  Roadmap 2027  ' });
-  assert.deepEqual([renamed.body.title, renamed.body.version], ['Roadmap 2027', 2], 'rename trims and does not bump the version');
+  assert.deepEqual(
+    [renamed.body.title, renamed.body.version],
+    ['Roadmap 2027', 2],
+    'rename trims and does not bump the version',
+  );
 
   doc = (await alice.get(path)).body;
   assert.equal(doc.title, 'Roadmap 2027');
@@ -115,14 +119,21 @@ test('listing: views, search, sorting and pagination', async () => {
   const carol = await app.as('carol');
   const ids = {};
   for (const title of ['Zebra notes', 'apple pie recipe', 'Mango budget']) ids[title] = await create(carol, { title });
-  await carol.patch(`/documents/${ids['Mango budget']}`, { content: '<p>Quarterly <em>forecast</em> 100%_done</p>', version: 1 });
+  await carol.patch(`/documents/${ids['Mango budget']}`, {
+    content: '<p>Quarterly <em>forecast</em> 100%_done</p>',
+    version: 1,
+  });
   const fromAlice = await create(alice, { title: 'From Alice' });
   await alice.put(`/documents/${fromAlice}/shares`, { email: 'carol@example.com', role: 'viewer' });
 
   const titles = async (query) => (await carol.get(`/documents?${query}`)).body.items.map((d) => d.title);
 
   assert.deepEqual(await titles('view=owned&sort=title'), ['apple pie recipe', 'Mango budget', 'Zebra notes']);
-  assert.deepEqual(await titles('view=owned&sort=title&order=desc'), ['Zebra notes', 'Mango budget', 'apple pie recipe']);
+  assert.deepEqual(await titles('view=owned&sort=title&order=desc'), [
+    'Zebra notes',
+    'Mango budget',
+    'apple pie recipe',
+  ]);
   assert.deepEqual(await titles('view=shared'), ['From Alice']);
   assert.equal((await titles('view=all')).length, 4);
   assert.equal((await titles('view=owned&sort=updated'))[0], 'Mango budget', 'most recently edited first');
@@ -182,7 +193,8 @@ test('trash, restore and permanent delete', async () => {
   assert.equal((await alice.get(path)).status, 404);
   assert.equal((await bob.get(path)).status, 404);
   assert.equal((await alice.patch(path, { title: 'Still editing?' })).status, 404);
-  const inList = async (client, view) => (await client.get(`/documents?view=${view}`)).body.items.some((d) => d.id === id);
+  const inList = async (client, view) =>
+    (await client.get(`/documents?view=${view}`)).body.items.some((d) => d.id === id);
   assert.equal(await inList(alice, 'all'), false);
   assert.equal(await inList(alice, 'trash'), true);
   assert.equal(await inList(bob, 'trash'), false);
@@ -206,7 +218,10 @@ test('trash older than the retention period is purged at startup', async () => {
   const freshId = await create(alice, { title: 'Fresh trash' });
   await alice.delete(`/documents/${oldId}`);
   await alice.delete(`/documents/${freshId}`);
-  await app.db.execute({ sql: `UPDATE documents SET deleted_at = '2020-01-01T00:00:00.000Z' WHERE id = ?`, args: [oldId] });
+  await app.db.execute({
+    sql: `UPDATE documents SET deleted_at = '2020-01-01T00:00:00.000Z' WHERE id = ?`,
+    args: [oldId],
+  });
   await purgeExpired(app.db, app.config);
   const trash = (await alice.get('/documents?view=trash')).body.items.map((d) => d.id);
   assert.ok(!trash.includes(oldId));
@@ -238,7 +253,14 @@ test('version history: checkpoints, folding, preview and restore', async () => {
 
   let { versions } = (await alice.get(`${path}/versions`)).body;
   // Newest first: Bob's checkpoint, Alice's two saves folded into one, and the creation checkpoint.
-  assert.deepEqual(versions.map((v) => [v.authorName, v.label]), [['Bob Okafor', null], ['Alice Chen', null], ['Alice Chen', 'Created']]);
+  assert.deepEqual(
+    versions.map((v) => [v.authorName, v.label]),
+    [
+      ['Bob Okafor', null],
+      ['Alice Chen', null],
+      ['Alice Chen', 'Created'],
+    ],
+  );
   const aliceVersion = versions[1];
   assert.equal((await alice.get(`${path}/versions/${aliceVersion.id}`)).body.content, '<p>Alice draft 2</p>');
 
@@ -248,7 +270,10 @@ test('version history: checkpoints, folding, preview and restore', async () => {
   assert.equal(restored.body.version, 5);
   ({ versions } = (await alice.get(`${path}/versions`)).body);
   assert.match(versions[0].label, /^Restored version from/);
-  assert.ok(versions.some((v) => v.authorName === 'Bob Okafor'), "Bob's version is still there, so a restore can be undone");
+  assert.ok(
+    versions.some((v) => v.authorName === 'Bob Okafor'),
+    "Bob's version is still there, so a restore can be undone",
+  );
 
   // A stale client that loaded before the restore cannot overwrite it.
   assert.equal((await bob.patch(path, { content: '<p>stale</p>', version: 4 })).status, 409);
@@ -281,13 +306,19 @@ test('activity log records who did what', async () => {
   await alice.put(`${path}/shares`, { email: 'bob@example.com', role: 'editor' });
   await alice.delete(`${path}/shares/2`);
   const { activity } = (await alice.get(`${path}/activity`)).body;
-  assert.deepEqual(activity.map((a) => a.action), ['access_revoked', 'role_changed', 'shared', 'renamed', 'created']);
+  assert.deepEqual(
+    activity.map((a) => a.action),
+    ['access_revoked', 'role_changed', 'shared', 'renamed', 'created'],
+  );
   assert.deepEqual(activity[3].detail, { from: 'Audited', to: 'Audited v2' });
   assert.ok(activity.every((a) => a.actorName === 'Alice Chen'));
 });
 
 test('import: txt, markdown and docx become editable documents', async () => {
-  const md = await alice.post('/documents/import', fileForm('Meeting notes.md', '# Agenda\n\n- **Budget**\n- Hiring\n\n<script>alert(1)</script>', 'text/markdown'));
+  const md = await alice.post(
+    '/documents/import',
+    fileForm('Meeting notes.md', '# Agenda\n\n- **Budget**\n- Hiring\n\n<script>alert(1)</script>', 'text/markdown'),
+  );
   assert.equal(md.status, 201);
   const mdDoc = (await alice.get(`/documents/${md.body.id}`)).body;
   assert.deepEqual([mdDoc.title, mdDoc.role], ['Meeting notes', 'owner']);
@@ -296,9 +327,15 @@ test('import: txt, markdown and docx become editable documents', async () => {
   assert.doesNotMatch(mdDoc.content, /script/);
 
   const txt = await alice.post('/documents/import', fileForm('plain.txt', 'line one\n<b>not html</b>', 'text/plain'));
-  assert.equal((await alice.get(`/documents/${txt.body.id}`)).body.content, '<p>line one</p><p>&lt;b&gt;not html&lt;/b&gt;</p>');
+  assert.equal(
+    (await alice.get(`/documents/${txt.body.id}`)).body.content,
+    '<p>line one</p><p>&lt;b&gt;not html&lt;/b&gt;</p>',
+  );
 
-  const docx = await alice.post('/documents/import', fileForm('Kickoff.docx', readFileSync(new URL('../../samples/sample.docx', import.meta.url))));
+  const docx = await alice.post(
+    '/documents/import',
+    fileForm('Kickoff.docx', readFileSync(new URL('../../samples/sample.docx', import.meta.url))),
+  );
   assert.equal(docx.status, 201);
   const word = (await alice.get(`/documents/${docx.body.id}`)).body.content;
   assert.match(word, /<h1>Project kickoff notes<\/h1>/);
@@ -360,7 +397,8 @@ test('export: txt, markdown, html and docx, with safe download headers', async (
 });
 
 test('export then import round trip keeps structure (docx and markdown)', async () => {
-  const content = '<h1>Round trip</h1><p><strong>Bold</strong> text</p><ol><li data-list="bullet">Alpha</li><li data-list="ordered">Beta</li></ol>';
+  const content =
+    '<h1>Round trip</h1><p><strong>Bold</strong> text</p><ol><li data-list="bullet">Alpha</li><li data-list="ordered">Beta</li></ol>';
   const id = await create(alice, { title: 'Round trip', content });
 
   const docx = (await alice.get(`/documents/${id}/export?format=docx`)).body;

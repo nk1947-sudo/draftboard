@@ -45,12 +45,21 @@ test('cleanHtml removes every way of running script', () => {
 
 test('cleanHtml drops classes and attributes the editor never produces', () => {
   assert.equal(cleanHtml('<p class="x" id="y" data-z="1">a</p>'), '<p>a</p>');
-  assert.equal(cleanHtml('<li class="ql-indent-2 evil" data-list="bullet">a</li>'), '<li class="ql-indent-2" data-list="bullet">a</li>');
-  assert.equal(cleanHtml('<a href="https://a.example" target="_blank" onclick="x()">a</a>'), '<a href="https://a.example">a</a>');
+  assert.equal(
+    cleanHtml('<li class="ql-indent-2 evil" data-list="bullet">a</li>'),
+    '<li class="ql-indent-2" data-list="bullet">a</li>',
+  );
+  assert.equal(
+    cleanHtml('<a href="https://a.example" target="_blank" onclick="x()">a</a>'),
+    '<a href="https://a.example">a</a>',
+  );
 });
 
 test('htmlToText returns readable text with one line per block', () => {
-  assert.equal(htmlToText('<h1>Title</h1><p>One &amp; <strong>two</strong></p><ol><li>a</li><li>b</li></ol>'), 'Title\nOne & two\na\nb');
+  assert.equal(
+    htmlToText('<h1>Title</h1><p>One &amp; <strong>two</strong></p><ol><li>a</li><li>b</li></ol>'),
+    'Title\nOne & two\na\nb',
+  );
   assert.equal(htmlToText('<p>a<br>b</p><p>&lt;tag&gt;</p>'), 'a\nb\n<tag>');
   assert.equal(htmlToText(''), '');
 });
@@ -86,9 +95,15 @@ test('toSemanticHtml leaves standard lists alone and converts code blocks', () =
 });
 
 test('fileToHtml escapes plain text and renders markdown', async () => {
-  const txt = await fileToHtml({ originalname: 'Notes.TXT', mimetype: 'text/plain', buffer: Buffer.from('a\n\n<b>x</b>\n') }, LIMITS);
+  const txt = await fileToHtml(
+    { originalname: 'Notes.TXT', mimetype: 'text/plain', buffer: Buffer.from('a\n\n<b>x</b>\n') },
+    LIMITS,
+  );
   assert.deepEqual(txt, { title: 'Notes', html: '<p>a</p><p><br></p><p>&lt;b&gt;x&lt;/b&gt;</p>' });
-  const md = await fileToHtml({ originalname: 'r.md', mimetype: 'text/markdown', buffer: Buffer.from('# H\n\n- a') }, LIMITS);
+  const md = await fileToHtml(
+    { originalname: 'r.md', mimetype: 'text/markdown', buffer: Buffer.from('# H\n\n- a') },
+    LIMITS,
+  );
   assert.match(md.html, /<h1>H<\/h1>/);
   assert.match(md.html, /<li>a<\/li>/);
 });
@@ -102,8 +117,14 @@ test('fileToHtml rejects wrong types, mismatched content types, binary data and 
   await reject({ originalname: 'a.exe', mimetype: '', buffer: Buffer.from('MZ') }, 'unsupported_file_type');
   await reject({ originalname: 'a.html', mimetype: 'text/html', buffer: Buffer.from('<p>') }, 'unsupported_file_type');
   await reject({ originalname: 'a.txt', mimetype: 'image/png', buffer: Buffer.from('x') }, 'unsupported_file_type');
-  await reject({ originalname: 'a.txt', mimetype: 'text/plain', buffer: Buffer.from([0x41, 0x00, 0x42]) }, 'invalid_file');
-  await reject({ originalname: 'a.txt', mimetype: 'text/plain', buffer: Buffer.from([0xff, 0xfe, 0xfd]) }, 'invalid_file');
+  await reject(
+    { originalname: 'a.txt', mimetype: 'text/plain', buffer: Buffer.from([0x41, 0x00, 0x42]) },
+    'invalid_file',
+  );
+  await reject(
+    { originalname: 'a.txt', mimetype: 'text/plain', buffer: Buffer.from([0xff, 0xfe, 0xfd]) },
+    'invalid_file',
+  );
   await reject({ originalname: 'a.txt', mimetype: 'text/plain', buffer: Buffer.alloc(0) }, 'invalid_file');
   await reject({ originalname: 'a.docx', mimetype: '', buffer: Buffer.from('not a zip at all') }, 'invalid_file');
 });
@@ -134,7 +155,14 @@ test('a .docx that claims to expand past the limit is rejected before it is unpa
     Buffer.from([0x50, 0x4b, 0x03, 0x04]),
     centralDirectory([{ name: 'word/document.xml', size: 0xffffffff }]),
   ]);
-  await assert.rejects(fileToHtml({ originalname: 'bomb.docx', mimetype: '', buffer: bomb }, LIMITS), { code: 'file_too_large' });
-  const notWord = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), centralDirectory([{ name: 'evil.txt', size: 1 }])]);
-  await assert.rejects(fileToHtml({ originalname: 'zip.docx', mimetype: '', buffer: notWord }, LIMITS), { code: 'invalid_file' });
+  await assert.rejects(fileToHtml({ originalname: 'bomb.docx', mimetype: '', buffer: bomb }, LIMITS), {
+    code: 'file_too_large',
+  });
+  const notWord = Buffer.concat([
+    Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+    centralDirectory([{ name: 'evil.txt', size: 1 }]),
+  ]);
+  await assert.rejects(fileToHtml({ originalname: 'zip.docx', mimetype: '', buffer: notWord }, LIMITS), {
+    code: 'invalid_file',
+  });
 });

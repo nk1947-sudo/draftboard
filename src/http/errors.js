@@ -44,7 +44,11 @@ export function errorHandler(logger) {
     if (!known) {
       (req.log || logger).error('unhandled_error', errorFields(err));
       return res.status(500).json({
-        error: { code: 'internal_error', message: 'Something went wrong on our side. Please try again.', requestId: req.id },
+        error: {
+          code: 'internal_error',
+          message: 'Something went wrong on our side. Please try again.',
+          requestId: req.id,
+        },
       });
     }
     if (known.status === 429 && known.details?.retryAfter) res.set('Retry-After', String(known.details.retryAfter));

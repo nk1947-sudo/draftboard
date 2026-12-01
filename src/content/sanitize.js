@@ -5,14 +5,31 @@ import sanitizeHtml from 'sanitize-html';
 // the editor can produce and nothing else: no scripts, images, styles or event handlers.
 const OPTIONS = {
   allowedTags: [
-    'p', 'br', 'h1', 'h2', 'h3', 'strong', 'b', 'em', 'i', 'u', 's',
-    'ol', 'ul', 'li', 'blockquote', 'a', 'pre', 'code', 'div',
+    'p',
+    'br',
+    'h1',
+    'h2',
+    'h3',
+    'strong',
+    'b',
+    'em',
+    'i',
+    'u',
+    's',
+    'ol',
+    'ul',
+    'li',
+    'blockquote',
+    'a',
+    'pre',
+    'code',
+    'div',
   ],
   allowedAttributes: { a: ['href'], li: ['data-list', 'class'], div: ['class'] },
   allowedClasses: { li: ['ql-indent-*'], div: ['ql-code-block-container', 'ql-code-block'] },
   allowedSchemes: ['http', 'https', 'mailto'],
   transformTags: {
-    // Links always open safely: no window.opener, no referrer leak to the target site.
+    // Only href survives on a link. The editor adds rel="noopener noreferrer" itself when it renders one.
     a: (tagName, attribs) => ({ tagName, attribs: attribs.href ? { href: attribs.href } : {} }),
   },
 };

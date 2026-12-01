@@ -5,9 +5,9 @@ import { hashPassword } from '../security/passwords.js';
 // when demo mode is on. Demo mode is off by default in production (SEED_DEMO_DATA=true enables it).
 export const DEMO_PASSWORD = 'docs-demo-2026';
 export const DEMO_USERS = [
-  { id: 1, email: 'alice@example.com', name: 'Alice Chen' },
-  { id: 2, email: 'bob@example.com', name: 'Bob Okafor' },
-  { id: 3, email: 'carol@example.com', name: 'Carol Diaz' },
+  { email: 'alice@example.com', name: 'Alice Chen' },
+  { email: 'bob@example.com', name: 'Bob Okafor' },
+  { email: 'carol@example.com', name: 'Carol Diaz' },
 ];
 
 const WELCOME = `<h1>Welcome to Draftboard</h1>
@@ -27,24 +27,29 @@ export async function seedDemoData(db, config) {
 
   const now = new Date().toISOString();
   const hash = await hashPassword(DEMO_PASSWORD, config.password);
-  // INSERT OR IGNORE keeps this safe if two serverless instances cold-start together.
+  // Users are matched by email, never by a fixed id, so seeding a database that already has
+  // accounts cannot attach demo data to a real user. INSERT OR IGNORE keeps it safe when two
+  // serverless instances cold-start together.
+  const idOf = (email) => `(SELECT id FROM users WHERE email = '${email}')`;
+  const [alice, bob] = DEMO_USERS.map((u) => idOf(u.email));
   await db.batch(
     [
       ...DEMO_USERS.map((u) => ({
-        sql: `INSERT OR IGNORE INTO users (id, email, name, pw_hash, created_at, email_verified_at, password_changed_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        args: [u.id, u.email, u.name, hash, now, now, now],
+        sql: `INSERT OR IGNORE INTO users (email, name, pw_hash, created_at, email_verified_at, password_changed_at)
+              VALUES (?, ?, ?, ?, ?, ?)`,
+        args: [u.email, u.name, hash, now, now, now],
       })),
       {
         sql: `INSERT OR IGNORE INTO documents
                 (id, owner_id, title, content, content_text, version, created_at, updated_at, updated_by)
-              VALUES ('welcome', 1, 'Welcome to Draftboard', ?, ?, 1, ?, ?, 1)`,
+              VALUES ('welcome', ${alice}, 'Welcome to Draftboard', ?, ?, 1, ?, ?, ${alice})`,
         args: [WELCOME, htmlToText(WELCOME), now, now],
       },
-      `INSERT OR IGNORE INTO shares (doc_id, user_id, role) VALUES ('welcome', 2, 'editor')`,
+      `INSERT OR IGNORE INTO shares (doc_id, user_id, role)
+       SELECT 'welcome', ${bob}, 'editor' WHERE (SELECT owner_id FROM documents WHERE id = 'welcome') = ${alice}`,
       {
         sql: `INSERT INTO document_versions (doc_id, version, title, content, created_by, created_at, saved_at, label)
-              SELECT 'welcome', 1, 'Welcome to Draftboard', ?, 1, ?, ?, 'Created'
+              SELECT 'welcome', 1, 'Welcome to Draftboard', ?, ${alice}, ?, ?, 'Created'
               WHERE NOT EXISTS (SELECT 1 FROM document_versions WHERE doc_id = 'welcome')`,
         args: [WELCOME, now, now],
       },

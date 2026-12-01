@@ -1,97 +1,26 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Draftboard</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.snow.css"
-        integrity="sha384-ecIckRi4QlKYya/FQUbBUjS4qp65jF/J87Guw5uzTbO1C1Jfa/6kYmd6dXUF6D7i" crossorigin="anonymous">
-  <link rel="stylesheet" href="style.css">
-</head>
-<body>
-  <!-- Sign in -->
-  <main id="login" class="card" hidden>
-    <h1 class="brand">Draftboard</h1>
-    <p class="muted">A small shared document editor.</p>
-    <form id="login-form">
-      <label>Email <input id="email" type="email" autocomplete="username" required></label>
-      <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
-      <p id="login-error" class="error" role="alert" hidden></p>
-      <button class="primary" type="submit">Sign in</button>
-    </form>
-    <div class="demo">
-      <p class="muted">Demo accounts (password <code>docs-demo-2026</code>). Click one to sign in:</p>
-      <div class="row">
-        <button type="button" data-demo="alice@example.com">Alice</button>
-        <button type="button" data-demo="bob@example.com">Bob</button>
-        <button type="button" data-demo="carol@example.com">Carol</button>
-      </div>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Draftboard is a shared document editor: write, import, share with clear permissions, and restore any earlier version."
+    />
+    <meta name="color-scheme" content="light" />
+    <title>Draftboard</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="vendor/quill.snow.css" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div id="app" aria-busy="true">
+      <div class="boot" role="status">Loading Draftboard</div>
     </div>
-  </main>
-
-  <!-- Document list -->
-  <main id="list" hidden>
-    <header class="topbar">
-      <span class="brand">Draftboard</span>
-      <span class="spacer"></span>
-      <span id="whoami" class="muted"></span>
-      <button id="logout" type="button">Sign out</button>
-    </header>
-    <div class="page">
-      <div class="row actions">
-        <button id="new-doc" class="primary" type="button">New document</button>
-        <button id="import-btn" type="button">Import file</button>
-        <input id="import-file" type="file" accept=".txt,.md,.docx" hidden>
-        <span class="muted">Import turns a .txt, .md or .docx file (up to 2 MB) into a new document.</span>
-      </div>
-      <h2>My documents</h2>
-      <ul id="owned" class="docs"></ul>
-      <h2>Shared with me</h2>
-      <ul id="shared" class="docs"></ul>
-    </div>
-  </main>
-
-  <!-- Editor -->
-  <main id="editor" hidden>
-    <header class="topbar">
-      <a href="#" class="back" aria-label="Back to documents">&larr; Documents</a>
-      <input id="title" type="text" maxlength="200" aria-label="Document title">
-      <span id="status" class="muted" aria-live="polite"></span>
-      <span id="role" class="badge"></span>
-      <button id="share-btn" class="primary" type="button">Share</button>
-    </header>
-    <div id="conflict" class="banner" role="alert" hidden>
-      Someone else saved this document while you were editing, so your latest changes were not saved.
-      Copy anything you want to keep, then
-      <button id="reload-doc" type="button">load the latest version</button>
-    </div>
-    <div class="paper">
-      <div id="quill"></div>
-    </div>
-  </main>
-
-  <!-- Share dialog -->
-  <dialog id="share-dialog">
-    <h2>Share document</h2>
-    <form id="share-form" class="row">
-      <input id="share-email" type="email" list="user-emails" placeholder="Email address" required aria-label="Email to share with">
-      <datalist id="user-emails"></datalist>
-      <select id="share-role" aria-label="Access level">
-        <option value="viewer">Can view</option>
-        <option value="editor">Can edit</option>
-      </select>
-      <button class="primary" type="submit">Share</button>
-    </form>
-    <p id="share-error" class="error" role="alert" hidden></p>
-    <h3>People with access</h3>
-    <ul id="share-list" class="people"></ul>
-    <div class="row end"><button id="share-close" type="button">Done</button></div>
-  </dialog>
-
-  <div id="toast" role="status" aria-live="polite" hidden></div>
-
-  <script src="https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.js"
-          integrity="sha384-utBUCeG4SYaCm4m7GQZYr8Hy8Fpy3V4KGjBZaf4WTKOcwhCYpt/0PfeEe3HNlwx8" crossorigin="anonymous"></script>
-  <script src="app.js"></script>
-</body>
+    <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+    <noscript><p class="noscript">Draftboard needs JavaScript to run.</p></noscript>
+    <script src="vendor/quill.js"></script>
+    <script type="module" src="js/main.js"></script>
+  </body>
 </html>

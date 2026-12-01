@@ -13,7 +13,12 @@ const envSchema = z.object({
   SEED_DEMO_DATA: flag.optional(),
   TRUST_PROXY: z.coerce.number().int().min(0).max(10).optional(),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error', 'silent']).optional(),
-  SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24 * 90).default(24 * 7),
+  SESSION_TTL_HOURS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(24 * 90)
+    .default(24 * 7),
   RESEND_API_KEY: z.string().optional(),
   MAIL_FROM: z.string().optional(),
   VERCEL: z.string().optional(),
@@ -64,6 +69,9 @@ export function loadConfig(env = process.env, overrides = {}) {
     logLevel: e.LOG_LEVEL ?? (isTest ? 'silent' : 'info'),
     sessionTtlMs: e.SESSION_TTL_HOURS * 3600 * 1000,
     mail: { resendApiKey: e.RESEND_API_KEY, from: e.MAIL_FROM },
+    // With real email delivery, an invitation only turns into access once the invited address is
+    // confirmed. Without it nobody could confirm, so access is granted at registration instead.
+    invitesRequireVerifiedEmail: Boolean(e.RESEND_API_KEY),
     // scrypt cost. N=2^15, r=8, p=3 is one of the OWASP-recommended parameter sets.
     password: { N: 2 ** 15, r: 8, p: 3 },
     limits: {
@@ -72,6 +80,9 @@ export function loadConfig(env = process.env, overrides = {}) {
       registerPerIp: { limit: 10, windowSec: 60 * 60 },
       resetPerIp: { limit: 10, windowSec: 60 * 60 },
       resetPerEmail: { limit: 3, windowSec: 60 * 60 },
+      sharePerUser: { limit: 60, windowSec: 60 * 60 },
+      verificationPerUser: { limit: 5, windowSec: 60 * 60 },
+      passwordCheckPerUser: { limit: 10, windowSec: 15 * 60 },
     },
     uploads: { maxFileBytes: 2 * 1024 * 1024, maxExpandedBytes: 50 * 1024 * 1024 },
     documents: { maxContentChars: 500_000, maxVersions: 50, versionWindowMs: 5 * 60 * 1000, trashRetentionDays: 30 },

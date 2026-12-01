@@ -1,0 +1,10 @@
+node_modules
+web/vendor
+coverage
+playwright-report
+test-results
+.e2e
+data
+package-lock.json
+samples
+*.md

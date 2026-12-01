@@ -6,7 +6,9 @@ import * as s from '../schemas.js';
 
 export function authRoutes({ auth, config, cookie }) {
   const router = Router();
-  const demo = config.seedDemo ? { password: DEMO_PASSWORD, users: DEMO_USERS.map(({ name, email }) => ({ name, email })) } : null;
+  const demo = config.seedDemo
+    ? { password: DEMO_PASSWORD, users: DEMO_USERS.map(({ name, email }) => ({ name, email })) }
+    : null;
 
   // What the client needs to boot: who is signed in, the CSRF token, and whether demo sign-in is on.
   router.get('/session', (req, res) => {
@@ -24,9 +26,10 @@ export function authRoutes({ auth, config, cookie }) {
   });
 
   router.post('/auth/login', s.validate({ body: s.login }), async (req, res) => {
-    // A fresh session id on every sign-in, so a pre-set cookie can never be promoted (session fixation).
-    if (req.session) await auth.logout(req.session.id);
     const { user, token, csrfToken } = await auth.login(req.valid.body, clientInfo(req));
+    // A fresh session id on every sign-in, so a pre-set cookie can never be promoted (session fixation).
+    // The old session is only ended once the new credentials have been accepted.
+    if (req.session) await auth.logout(req.session.id);
     cookie.set(res, token);
     res.json({ user: publicUser(user), csrfToken });
   });

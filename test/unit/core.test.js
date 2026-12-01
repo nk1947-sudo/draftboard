@@ -76,8 +76,13 @@ test('config: invalid or incomplete settings fail at startup with a clear messag
 test('schemas: reject unknown fields, weak passwords and malformed input', () => {
   assert.throws(() => s.register.parse({ name: 'A', email: 'a@example.com', password: 'short' }), /at least 10/);
   assert.throws(() => s.register.parse({ name: 'A', email: 'nope', password: 'long-enough-pw' }), /valid email/);
-  assert.throws(() => s.register.parse({ name: 'A', email: 'a@example.com', password: 'long-enough-pw', role: 'admin' }));
-  assert.equal(s.register.parse({ name: ' A ', email: ' A@Example.COM ', password: 'long-enough-pw' }).email, 'a@example.com');
+  assert.throws(() =>
+    s.register.parse({ name: 'A', email: 'a@example.com', password: 'long-enough-pw', role: 'admin' }),
+  );
+  assert.equal(
+    s.register.parse({ name: ' A ', email: ' A@Example.COM ', password: 'long-enough-pw' }).email,
+    'a@example.com',
+  );
   assert.throws(() => s.updateDocument.parse({}), /Nothing to update/);
   assert.throws(() => s.updateDocument.parse({ content: '<p>x</p>' }), /version number is required/);
   assert.throws(() => s.updateDocument.parse({ title: '   ' }), /cannot be empty/);
@@ -89,11 +94,17 @@ test('schemas: reject unknown fields, weak passwords and malformed input', () =>
 });
 
 test('migrations: ids are sequential, run once, and re-running is a no-op', async () => {
-  assert.deepEqual(migrations.map((m) => m.id), migrations.map((_, i) => i + 1));
+  assert.deepEqual(
+    migrations.map((m) => m.id),
+    migrations.map((_, i) => i + 1),
+  );
   const { config } = testConfig({ seedDemo: false });
   const db = await openDb(config);
   const applied = await db.execute('SELECT id FROM schema_migrations ORDER BY id');
-  assert.deepEqual(applied.rows.map((r) => r.id), migrations.map((m) => m.id));
+  assert.deepEqual(
+    applied.rows.map((r) => r.id),
+    migrations.map((m) => m.id),
+  );
   assert.equal(await migrate(db), migrations.at(-1).id);
   assert.equal((await db.execute('SELECT COUNT(*) AS n FROM schema_migrations')).rows[0].n, migrations.length);
   db.close();

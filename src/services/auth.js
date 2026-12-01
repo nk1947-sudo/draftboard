@@ -94,9 +94,32 @@ export function createAuthService({ db, config, mailer, limiter, logger }) {
     return rows[0]?.user_id ?? null;
   }
 
+  /**
+   * Turns pending invitations for an email address into real shares. When email delivery is
+   * configured this only happens after the address is confirmed, so registering someone else's
+   * invited address does not hand over their access.
+   */
+  async function acceptInvitations(userId, email) {
+    await db.batch(
+      [
+        {
+          sql: `INSERT OR IGNORE INTO shares (doc_id, user_id, role)
+                SELECT doc_id, ?, role FROM invitations WHERE email = ?`,
+          args: [userId, email],
+        },
+        { sql: 'DELETE FROM invitations WHERE email = ?', args: [email] },
+      ],
+      'write',
+    );
+  }
+
+  // Stops a hijacked session from being used to guess the account password without limit.
+  const limitPasswordChecks = (userId) => limiter.enforce(`pwcheck:user:${userId}`, config.limits.passwordCheckPerUser);
+
   async function sendVerification(user) {
     const token = await issueToken(user.id, 'email_verify', VERIFY_TTL_MS);
     await mailer.send({
+      kind: 'email_verify',
       to: user.email,
       subject: 'Confirm your Draftboard email address',
       text: `Hi ${user.name},\n\nConfirm your email address by opening this link (valid for 24 hours):\n${linkFor('verify', token)}\n`,
@@ -125,18 +148,7 @@ export function createAuthService({ db, config, mailer, limiter, logger }) {
         if (/UNIQUE/i.test(err.message)) fail(409, 'email_taken', 'An account with that email already exists');
         throw err;
       }
-      // Pending invitations addressed to this email become real shares.
-      await db.batch(
-        [
-          {
-            sql: `INSERT OR IGNORE INTO shares (doc_id, user_id, role)
-                  SELECT doc_id, ?, role FROM invitations WHERE email = ?`,
-            args: [userId, email],
-          },
-          { sql: 'DELETE FROM invitations WHERE email = ?', args: [email] },
-        ],
-        'write',
-      );
+      if (!config.invitesRequireVerifiedEmail) await acceptInvitations(userId, email);
       const user = await findUserByEmail(email);
       await sendVerification(user);
       logger.info('user_registered', { userId });
@@ -204,10 +216,12 @@ export function createAuthService({ db, config, mailer, limiter, logger }) {
     },
 
     async changePassword(user, currentSessionId, { currentPassword, newPassword }) {
+      await limitPasswordChecks(user.id);
       if (!(await verifyPassword(currentPassword, user.pw_hash))) {
         fail(403, 'invalid_credentials', 'Current password is incorrect');
       }
-      if (newPassword.toLowerCase() === user.email) fail(400, 'validation_error', 'Password cannot be your email address');
+      if (newPassword.toLowerCase() === user.email)
+        fail(400, 'validation_error', 'Password cannot be your email address');
       await db.batch(
         [
           {
@@ -231,6 +245,7 @@ export function createAuthService({ db, config, mailer, limiter, logger }) {
       if (!user || !perEmail.allowed) return;
       const token = await issueToken(user.id, 'password_reset', RESET_TTL_MS);
       await mailer.send({
+        kind: 'password_reset',
         to: user.email,
         subject: 'Reset your Draftboard password',
         text: `Hi ${user.name},\n\nSet a new password by opening this link (valid for 1 hour, single use):\n${linkFor('reset', token)}\n\nIf you did not ask for this, you can ignore this email.\n`,
@@ -255,7 +270,11 @@ export function createAuthService({ db, config, mailer, limiter, logger }) {
       logger.info('password_reset_completed', { userId });
     },
 
-    resendVerification: (user) => (user.email_verified_at ? undefined : sendVerification(user)),
+    async resendVerification(user) {
+      if (user.email_verified_at) return;
+      await limiter.enforce(`verify:user:${user.id}`, config.limits.verificationPerUser);
+      await sendVerification(user);
+    },
 
     async verifyEmail({ token }) {
       const userId = await consumeToken(token, 'email_verify');
@@ -264,10 +283,13 @@ export function createAuthService({ db, config, mailer, limiter, logger }) {
         sql: 'UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?',
         args: [nowIso(), userId],
       });
+      const user = (await db.execute({ sql: 'SELECT email FROM users WHERE id = ?', args: [userId] })).rows[0];
+      await acceptInvitations(userId, user.email);
     },
 
     /** Deletes the account, the documents it owns and every trace of its access to other documents. */
     async deleteAccount(user, { password }) {
+      await limitPasswordChecks(user.id);
       if (!(await verifyPassword(password, user.pw_hash))) fail(403, 'invalid_credentials', 'Password is incorrect');
       const owned = 'SELECT id FROM documents WHERE owner_id = ?';
       await db.batch(

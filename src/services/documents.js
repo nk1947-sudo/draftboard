@@ -14,7 +14,7 @@ const SORT_COLUMNS = {
 };
 const likePattern = (q) => `%${q.replace(/[\\%_]/g, '\\$&')}%`;
 
-export function createDocumentService({ db, config, mailer, logger }) {
+export function createDocumentService({ db, config, mailer, limiter, logger }) {
   const { maxContentChars, maxVersions, versionWindowMs } = config.documents;
 
   // ---------- access control ----------
@@ -54,8 +54,9 @@ export function createDocumentService({ db, config, mailer, logger }) {
   // ---------- helpers ----------
 
   function prepareContent(html) {
-    if (html.length > maxContentChars) fail(413, 'document_too_large', 'Document is too large to save');
+    // Measured after sanitising: markup the allowlist removes should not count against the limit.
     const content = cleanHtml(html);
+    if (content.length > maxContentChars) fail(413, 'document_too_large', 'Document is too large to save');
     return { content, text: htmlToText(content) };
   }
 
@@ -81,7 +82,10 @@ export function createDocumentService({ db, config, mailer, logger }) {
         })
       ).rows[0];
       const foldable =
-        latest && !latest.label && latest.created_by === userId && Date.now() - Date.parse(latest.created_at) < versionWindowMs;
+        latest &&
+        !latest.label &&
+        latest.created_by === userId &&
+        Date.now() - Date.parse(latest.created_at) < versionWindowMs;
       if (foldable) {
         await db.execute({
           sql: `UPDATE document_versions
@@ -169,7 +173,10 @@ export function createDocumentService({ db, config, mailer, logger }) {
     getAccess,
 
     async list(userId, { view, q, sort, order, limit, offset }) {
-      const where = ['(d.owner_id = :me OR s.user_id IS NOT NULL)'];
+      // Start from the ids this user can reach (two index lookups) instead of scanning all documents.
+      const where = [
+        'd.id IN (SELECT id FROM documents WHERE owner_id = :me UNION SELECT doc_id FROM shares WHERE user_id = :me)',
+      ];
       const args = { me: userId };
       where.push(view === 'trash' ? 'd.deleted_at IS NOT NULL AND d.owner_id = :me' : 'd.deleted_at IS NULL');
       if (view === 'owned') where.push('d.owner_id = :me');
@@ -232,7 +239,10 @@ export function createDocumentService({ db, config, mailer, logger }) {
 
     async importFile(user, file) {
       const { title, html } = await fileToHtml(file, config.uploads);
-      return insertDocument(user.id, title, html, { action: 'imported', detail: { filename: file.originalname.slice(0, 200) } });
+      return insertDocument(user.id, title, html, {
+        action: 'imported',
+        detail: { filename: file.originalname.slice(0, 200) },
+      });
     },
 
     async get(user, docId) {
@@ -291,7 +301,12 @@ export function createDocumentService({ db, config, mailer, logger }) {
         await recordActivity(docId, user.id, 'renamed', { from: doc.title, to: title });
       }
       const saved = await getAccess(user.id, docId);
-      return { title: saved.title, version: saved.version, updatedAt: saved.updated_at, updatedByName: saved.updated_by_name };
+      return {
+        title: saved.title,
+        version: saved.version,
+        updatedAt: saved.updated_at,
+        updatedByName: saved.updated_by_name,
+      };
     },
 
     async trash(user, docId) {
@@ -365,7 +380,15 @@ export function createDocumentService({ db, config, mailer, logger }) {
         })
       ).rows[0];
       if (!v) fail(404, 'not_found', 'Version not found');
-      return { id: v.id, version: v.version, title: v.title, content: v.content, label: v.label, authorName: v.author, savedAt: v.saved_at };
+      return {
+        id: v.id,
+        version: v.version,
+        title: v.title,
+        content: v.content,
+        label: v.label,
+        authorName: v.author,
+        savedAt: v.saved_at,
+      };
     },
 
     /** Restoring is a normal save of older content, so it is itself versioned and can be undone. */
@@ -385,11 +408,13 @@ export function createDocumentService({ db, config, mailer, logger }) {
     },
 
     async listActivity(user, docId) {
-      await getAccess(user.id, docId);
+      const doc = await getAccess(user.id, docId);
+      // Invitation entries contain email addresses, which only the owner may see.
+      const ownerOnly = doc.role === 'owner' ? '' : `AND a.action NOT IN ('invited', 'invite_revoked')`;
       const { rows } = await db.execute({
         sql: `SELECT a.id, a.action, a.detail, a.created_at, u.name AS actor
               FROM activity a LEFT JOIN users u ON u.id = a.actor_id
-              WHERE a.doc_id = ? ORDER BY a.id DESC LIMIT 100`,
+              WHERE a.doc_id = ? ${ownerOnly} ORDER BY a.id DESC LIMIT 100`,
         args: [docId],
       });
       return rows.map((a) => ({
@@ -410,6 +435,12 @@ export function createDocumentService({ db, config, mailer, logger }) {
     async share(user, docId, { email, role }) {
       const doc = await getAccess(user.id, docId, { need: 'owner' });
       if (email === user.email) fail(400, 'cannot_share_with_self', 'You already own this document');
+      // Sharing can send email, so it is limited per user to stop it being used to spam addresses.
+      await limiter.enforce(
+        `share:user:${user.id}`,
+        config.limits.sharePerUser,
+        'You are sharing too quickly. Please wait a few minutes.',
+      );
       const link = `${config.appUrl || `http://localhost:${config.port}`}/#/d/${doc.id}`;
       const target = await findUserByEmail(email);
 
@@ -422,6 +453,7 @@ export function createDocumentService({ db, config, mailer, logger }) {
         await recordActivity(docId, user.id, 'invited', { email, role });
         await mailer.send({
           to: email,
+          kind: 'invitation',
           subject: `${user.name} invited you to "${doc.title}" on Draftboard`,
           text: `${user.name} invited you to ${role === 'editor' ? 'edit' : 'view'} "${doc.title}".\n\nCreate a Draftboard account with this email address to open it:\n${link}\n`,
         });
@@ -440,6 +472,7 @@ export function createDocumentService({ db, config, mailer, logger }) {
         await recordActivity(docId, user.id, 'shared', { name: target.name, role });
         await mailer.send({
           to: target.email,
+          kind: 'share_notice',
           subject: `${user.name} shared "${doc.title}" with you on Draftboard`,
           text: `${user.name} gave you ${role === 'editor' ? 'edit' : 'view'} access to "${doc.title}":\n${link}\n`,
         });
@@ -462,7 +495,10 @@ export function createDocumentService({ db, config, mailer, logger }) {
 
     async revokeInvitation(user, docId, email) {
       await getAccess(user.id, docId, { need: 'owner' });
-      const result = await db.execute({ sql: 'DELETE FROM invitations WHERE doc_id = ? AND email = ?', args: [docId, email] });
+      const result = await db.execute({
+        sql: 'DELETE FROM invitations WHERE doc_id = ? AND email = ?',
+        args: [docId, email],
+      });
       if (!result.rowsAffected) fail(404, 'not_found', 'Invitation not found');
       await recordActivity(docId, user.id, 'invite_revoked', { email });
     },
@@ -470,7 +506,8 @@ export function createDocumentService({ db, config, mailer, logger }) {
     /** A collaborator removes their own access. */
     async leave(user, docId) {
       const doc = await getAccess(user.id, docId);
-      if (doc.role === 'owner') fail(400, 'owner_cannot_leave', 'Owners cannot leave. Transfer ownership or delete the document.');
+      if (doc.role === 'owner')
+        fail(400, 'owner_cannot_leave', 'Owners cannot leave. Transfer ownership or delete the document.');
       await db.execute({ sql: 'DELETE FROM shares WHERE doc_id = ? AND user_id = ?', args: [docId, user.id] });
       await recordActivity(docId, user.id, 'left');
     },
@@ -487,7 +524,8 @@ export function createDocumentService({ db, config, mailer, logger }) {
           args: [docId, targetUserId],
         })
       ).rows[0];
-      if (!target) fail(400, 'not_a_collaborator', 'Ownership can only be transferred to someone who already has access');
+      if (!target)
+        fail(400, 'not_a_collaborator', 'Ownership can only be transferred to someone who already has access');
       const results = await db.batch(
         [
           { sql: 'UPDATE documents SET owner_id = ? WHERE id = ? AND owner_id = ?', args: [target.id, docId, user.id] },
