@@ -109,7 +109,14 @@ export function createApp({
       });
     } catch (err) {
       req.log.error('readiness_failed', { errorMessage: err.message });
-      res.status(503).json({ status: 'database_unavailable' });
+      // The one cause worth naming publicly, because it is the common deployment mistake. Other
+      // database errors stay in the log, where they cannot reveal anything about the setup.
+      // Turso answers 400 for a malformed token and 401 or 403 for a missing, expired or wrong one.
+      const authFailed = /HTTP status 40[013]\b/.test(err.message);
+      res.status(503).json({
+        status: 'database_unavailable',
+        ...(authFailed ? { hint: 'The database rejected the credentials. Check TURSO_AUTH_TOKEN.' } : {}),
+      });
     }
   });
 

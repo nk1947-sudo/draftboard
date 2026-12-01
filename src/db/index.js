@@ -1,4 +1,3 @@
-import { createClient } from '@libsql/client';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { migrate } from './migrations.js';
@@ -16,6 +15,9 @@ export async function openDb(config, logger) {
   const isFile = url.startsWith('file:');
   if (isFile) mkdirSync(dirname(url.slice('file:'.length)), { recursive: true });
 
+  // A remote database uses the HTTP/WebSocket client, which has no native module. The native
+  // SQLite driver is loaded only for a local file, so a serverless host never has to load it.
+  const { createClient } = await import(isFile ? '@libsql/client' : '@libsql/client/web');
   const db = createClient({ url, authToken });
   // SQLite leaves foreign keys off per connection. Hosted libSQL already enforces them.
   if (isFile) await db.execute('PRAGMA foreign_keys = ON');
