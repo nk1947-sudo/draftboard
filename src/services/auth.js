@@ -103,8 +103,10 @@ export function createAuthService({ db, config, mailer, limiter, logger }) {
     await db.batch(
       [
         {
-          sql: `INSERT OR IGNORE INTO shares (doc_id, user_id, role)
-                SELECT doc_id, ?, role FROM invitations WHERE email = ?`,
+          // WHERE true lets SQLite parse the upsert clause after INSERT ... SELECT.
+          sql: `INSERT INTO shares (doc_id, user_id, role)
+                SELECT doc_id, ?, role FROM invitations WHERE email = ? AND true
+                ON CONFLICT (doc_id, user_id) DO UPDATE SET role = excluded.role`,
           args: [userId, email],
         },
         { sql: 'DELETE FROM invitations WHERE email = ?', args: [email] },

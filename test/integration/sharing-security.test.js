@@ -102,12 +102,20 @@ test('with email delivery on, an invitation only becomes access after the addres
     const pending = await owner.put(`/documents/${second}/shares`, { email: 'invitee@example.com', role: 'viewer' });
     assert.equal(pending.body.type, 'invitation');
     assert.equal((await invitee.get(`/documents/${second}`)).status, 404);
+    // Simulate an older share (for example one granted before verification was required). The
+    // invitation is the newest grant, so on confirmation it replaces that share's role.
+    const inviteeId = (await strict.db.execute(`SELECT id FROM users WHERE email = 'invitee@example.com'`)).rows[0].id;
+    await strict.db.execute({
+      sql: `INSERT INTO shares (doc_id, user_id, role) VALUES (?, ?, 'editor')`,
+      args: [second, inviteeId],
+    });
 
     const token = /token=([\w-]+)/.exec(strict.mailer.outbox.findLast((m) => m.kind === 'email_verify').text)[1];
     assert.equal((await strict.client().post('/auth/verify-email', { token })).status, 200);
     assert.equal((await invitee.get(`/documents/${id}`)).body.role, 'editor');
     assert.equal((await invitee.get(`/documents/${second}`)).body.role, 'viewer');
     assert.deepEqual((await owner.get(`/documents/${id}`)).body.invitations, []);
+    assert.match(strict.mailer.outbox.findLast((m) => m.kind === 'invitation').text, /Confirm your email address/);
     // Once confirmed, later shares apply at once.
     const third = (await owner.post('/documents', {})).body.id;
     assert.equal(

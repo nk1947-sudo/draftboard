@@ -112,7 +112,7 @@ Boundaries and what crosses them:
 1. A stolen session cookie or a compromised mailbox gives full account access; there is no second factor.
 2. The database holds document content and personal data in plaintext. Its confidentiality rests on the provider's access control and on `TURSO_AUTH_TOKEN`.
 3. Authorization is correct only as long as every document route calls `getAccess`. The integration tests enumerate the routes, so a new route needs a new test.
-4. Access by email is only as strong as the proof of the address. Without mail delivery, invitations go to whoever registers first. With it, an unverified account that already exists still receives a direct share.
+4. Access by email is only as strong as the proof of the address. Without mail delivery, access granted to an address goes to whoever registers it first. With it, access waits for a verified address, which in turn depends on mail delivery that has not been exercised against the real provider.
 5. Sharing can be used to send unsolicited mail and to test whether an address has an account, at up to 60 calls per hour per account.
 6. Availability depends on an edge rate limiter that is not part of this repository, and on a single database.
 7. Backups and restore rely on platform features that have not been exercised.
