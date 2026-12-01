@@ -16,3 +16,7 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    ignore:
+      # Stay on the Node LTS line that .nvmrc and package.json pin.
+      - dependency-name: node
+        update-types: ['version-update:semver-major']

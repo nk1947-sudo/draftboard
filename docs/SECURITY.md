@@ -115,10 +115,10 @@ Every request body schema in `src/http/schemas.js` is `.strict()`: a field that 
 Document content is HTML written by one user and rendered in other users' browsers, so it is treated as hostile.
 
 - **Allowlist sanitiser** (`src/content/sanitize.js`, `cleanHtml`, using `sanitize-html`). Allowed tags: `p br h1 h2 h3 strong b em i u s ol ul li blockquote a pre code div`. Allowed attributes: `href` on `a`; `data-list` and `class` on `li` (classes matching `ql-indent-*` only); `class` on `div` (`ql-code-block-container`, `ql-code-block` only). Allowed URL schemes: `http`, `https`, `mailto`. Every other attribute on a link is dropped. There are no images, no `style` attributes, no event handlers, no scripts, no iframes.
-- **Applied on every write path.** `prepareContent` in `src/services/documents.js` calls `cleanHtml` and is the only way content reaches the `documents` table from a request: create, save, file import, duplicate, and version restore all pass through it. The 500,000 character limit is measured on the sanitised result. Version rows are copied from `documents` inside SQL, so they hold sanitised content too.
+- **Applied on every write path.** `prepareContent` in `src/services/documents.js` calls `cleanHtml` and is the only way content reaches the `documents` table from a request: create, save, file import, duplicate, and version restore all pass through it. It first rejects raw input longer than 2,000,000 characters (four times `maxContentChars`), so the sanitiser never runs on more than that, and then applies the 500,000 character limit to the sanitised result. Version rows are copied from `documents` inside SQL, so they hold sanitised content too.
 - **Titles** are stored as plain text and are not sanitised. They are safe only when rendered as text. The server does this where it produces HTML: the HTML export escapes the title (`escapeHtml` in `src/content/exporter.js`).
 - **Client rendering of API strings** (`web/js/ui.js`). The client builds all DOM through the `el` helper, which sets text with `textContent`. Titles, names, emails, snippets and messages from the API are inserted this way. The only `innerHTML` assignment in `web/js/` is in `icon()`, and it writes SVG path strings that are constants in the same file.
-- **Client rendering of document HTML** (`web/js/views/editor.js`). Stored HTML is never assigned to the DOM directly. The current document, a history version being previewed and a recovered local draft are each passed through Quill's clipboard converter (`quill.clipboard.convert({ html })`) and applied with `setContents`, so only formats that Quill implements can render. Quill is created without a `formats` restriction, so that set is everything Quill ships; the server sanitiser is what keeps images and embeds out.
+- **Client rendering of document HTML** (`web/js/views/editor.js`). Stored HTML is never assigned to the DOM directly. The current document, a history version being previewed and a recovered local draft are each passed through Quill's clipboard converter (`quill.clipboard.convert({ html })`) and applied with `setContents`, so only formats the editor accepts can render. Quill is created with a `formats` allowlist (`header`, `bold`, `italic`, `underline`, `strike`, `list`, `indent`, `blockquote`, `code-block`, `link`), so the converter drops everything else, including images and embeds. This is a second layer behind the server sanitiser.
 - **Exports** are sent with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`, so an exported HTML file is downloaded and not rendered on the application origin.
 - **Content Security Policy** (`src/app.js`, via helmet, defaults disabled so the list below is the whole policy):
 
@@ -150,7 +150,7 @@ frame-ancestors 'none'
 | On sign-out | `signOut` in `web/js/main.js` removes every `draftboard:draft:*` key |
 | On restore | The draft is converted through Quill like server content, and saved with its original base version, so a document that has moved on produces a normal `409 version_conflict` |
 
-Drafts are not removed when a session ends without an explicit sign-out (expiry or revocation from another device). Until then the text stays readable in that browser profile's storage.
+Drafts are not removed when a session ends without an explicit sign-out (expiry or revocation from another device). That is what lets unsaved text be offered back after the user signs in again. Until then the text stays readable in that browser profile's storage, which matters on a shared device.
 
 ## SQL injection
 
@@ -188,7 +188,7 @@ Implemented in `src/services/rateLimiter.js`, rules in `src/config.js`, applied 
 | Login | Same status (`401`), code and message for an unknown email and a wrong password. When the email is unknown the password is still verified against a dummy hash, so the response takes about as long. Failed logins are logged with the user id or null, not the email. | Does not reveal accounts |
 | Password reset request | Always `202 { ok: true }`. No email is sent for an unknown address. A mail provider failure is caught inside the mailer, so it cannot turn into an error for existing accounts only. | Does not reveal accounts in the response body or status. The request does more work for an existing account (token write, mail call), so response time can differ. Listed under Known gaps. |
 | Registration | `409 email_taken` for an existing email | Reveals accounts. Accepted tradeoff: a clear message for a person who already registered, bounded by `registerPerIp` (10 per hour per IP). |
-| Sharing | The owner of a document sees `type: "collaborator"` with the name for an existing account, or `type: "invitation"` otherwise | Reveals accounts to any signed-in user, bounded by `sharePerUser` (60 per hour per user). Listed under Known gaps. |
+| Sharing | The owner of a document sees `type: "collaborator"` with the name for an existing account (with mail delivery configured: an existing account with a verified email), or `type: "invitation"` otherwise | Reveals accounts to any signed-in user, bounded by `sharePerUser` (60 per hour per user). Listed under Known gaps. |
 
 ## Upload security
 
@@ -205,7 +205,7 @@ Implemented in `src/http/routes/documents.js` (multer configuration) and `src/co
 | Content check, docx | The file must start with the zip magic bytes `PK\x03\x04` and its central directory must list `word/document.xml` |
 | Zip bomb check | `inspectZip` reads the zip central directory without decompressing anything and sums the declared uncompressed sizes. More than 50 MiB (`uploads.maxExpandedBytes`) is rejected with `413 file_too_large`. |
 | Images | Images inside a `.docx` are not imported. The converter is configured to emit an empty image element instead of inlining the data as base64, and the sanitiser then removes the element. |
-| Output | Converted HTML goes through the same sanitiser as editor content, and the sanitised result is capped at 500,000 characters |
+| Output | Converted HTML over 2,000,000 characters is rejected. Otherwise it goes through the same sanitiser as editor content, and the sanitised result is capped at 500,000 characters. |
 | File name | Used only to derive the document title (base name without extension, max 200 characters) and, cut to 200 characters, as a field in the activity log. It is never used as a path. |
 
 ## Security headers
@@ -290,14 +290,16 @@ Delivery through Resend is implemented but has not been verified: no API key was
 
 ### Invitations and email verification
 
-Sharing with an address that has no account stores a pending invitation. When it turns into access depends on `invitesRequireVerifiedEmail` in `src/config.js`, which is true exactly when `RESEND_API_KEY` is set:
+Access is granted to an email address, so it is only as good as the proof that the account holder controls that address. The behaviour depends on `invitesRequireVerifiedEmail` in `src/config.js`, which is true exactly when `RESEND_API_KEY` is set:
 
-| `invitesRequireVerifiedEmail` | Invitations become shares | Consequence |
-| --- | --- | --- |
-| true (mail delivery configured) | In `verifyEmail`, after the registered address has been confirmed with the emailed link | Registering someone else's invited address gives nothing until the link sent to that address is opened |
-| false (no mail delivery) | In `register`, immediately | Whoever registers the invited address first gets the access, without proving control of it. This is the documented risk of running without email: nobody could confirm an address, so the alternative would be invitations that never work. |
+| `invitesRequireVerifiedEmail` | Sharing with an address | Invitations become shares | Consequence |
+| --- | --- | --- | --- |
+| true (mail delivery configured) | A direct share only if the address has an account with a verified email. An address with no account, or with an unverified account, gets a pending invitation (`share` in `src/services/documents.js`). | In `verifyEmail`, after the address has been confirmed with the emailed link | Registering someone else's address, before or after a document is shared with it, gives nothing until the link sent to that address is opened |
+| false (no mail delivery) | A direct share for any existing account. An address with no account gets a pending invitation. | In `register`, immediately | Whoever registers an address first gets the access granted to it, without proving control of it. This is the documented risk of running without email: nobody could confirm an address, so the alternative would be invitations that never work. |
 
-Both paths use `acceptInvitations` in `src/services/auth.js`. This rule covers pending invitations only. Sharing with an address that already has an account grants access at once, whether or not that account's email is verified (see Known gaps).
+Conversion uses `acceptInvitations` in `src/services/auth.js` in both modes.
+
+The setting follows the presence of the API key, not proof that mail is delivered. If the key or sender is wrong, verification mail never arrives, invitations never convert, and the only signal is `mail_send_failed` in the log (see Known gaps).
 
 ## Dependency scanning
 
@@ -306,18 +308,18 @@ Dependencies are pinned by `package-lock.json`. Known vulnerabilities are checke
 ## Known gaps
 
 - No multi-factor authentication.
-- Email verification is tracked (`email_verified_at`) but is not required to sign in, create, edit or share. Its one effect is on pending invitations, and only when mail delivery is configured.
-- Without `RESEND_API_KEY`, a pending invitation becomes access for whoever registers the invited address first.
-- Sharing with an address that already has an account grants access immediately even if that account never verified its email. Someone who registers an address they do not control before a document is shared with it receives that access, with or without mail delivery configured.
+- Email verification is tracked (`email_verified_at`) but is not required to sign in, create, edit or share. Its one effect is on receiving access granted by email, and only when mail delivery is configured.
+- Without `RESEND_API_KEY`, access granted to an email address goes to whoever registers that address first, whether they register before or after the document is shared.
+- `invitesRequireVerifiedEmail` is switched on by the presence of `RESEND_API_KEY`, not by working delivery. Delivery through Resend has not been verified, and the mailer does not report failures to the caller, so a misconfigured key leaves invitations pending with no visible error.
 - Rate limits are per IP and per email on login, registration and reset requests, and per user on sharing, verification mail and in-session password checks. There is no global API limiter; that belongs at the edge or WAF.
 - `sharePerUser` still allows one account to trigger up to 60 invitation or share mails an hour, with the account's chosen name and document title in the text.
 - `style-src 'unsafe-inline'` is still in the CSP because the editor sets inline style attributes.
 - The demo accounts use a published password when `SEED_DEMO_DATA=true`, and `GET /api/session` returns that password. Demo mode is off by default in production.
-- An owner learns whether an email has an account when sharing a document.
+- An owner learns whether an email has an account when sharing a document (with mail delivery configured: whether it has a verified account).
 - A password reset request takes measurably longer for an existing account than for an unknown address.
 - No audit log for sign-ins beyond the structured logs.
 - The per-email login limit lets anyone lock a known email out of signing in for up to 15 minutes at a time, repeatedly (targeted lockout). This is the intended tradeoff of limiting by email.
 - The zip bomb check trusts the uncompressed sizes that the archive declares.
-- Imported and saved HTML is sanitised before its size is checked, so the sanitiser runs on the full input: up to 2 MB for a save, and for a `.docx` whatever the converter produces from an archive that declares up to 50 MiB.
-- Unsaved drafts stay in the browser's `localStorage` when a session ends without an explicit sign-out.
+- The `.docx` converter runs on the whole upload before any limit on its output applies; only its result is bounded (2,000,000 characters before sanitising).
+- Unsaved drafts stay in the browser's `localStorage` when a session ends without an explicit sign-out. This is deliberate: it is what lets unsaved text be offered back after signing in again. The cost is that the text is readable on a shared device.
 - On the serverless deployment, expired rows and old trash are purged only at cold start.

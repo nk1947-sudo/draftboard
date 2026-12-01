@@ -54,7 +54,9 @@ export function createDocumentService({ db, config, mailer, limiter, logger }) {
   // ---------- helpers ----------
 
   function prepareContent(html) {
-    // Measured after sanitising: markup the allowlist removes should not count against the limit.
+    // A cheap bound on the raw input first, so the sanitiser never runs on something enormous.
+    if (html.length > maxContentChars * 4) fail(413, 'document_too_large', 'Document is too large to save');
+    // The real limit is measured after sanitising: markup the allowlist removes should not count.
     const content = cleanHtml(html);
     if (content.length > maxContentChars) fail(413, 'document_too_large', 'Document is too large to save');
     return { content, text: htmlToText(content) };
@@ -129,7 +131,8 @@ export function createDocumentService({ db, config, mailer, limiter, logger }) {
   }
 
   const findUserByEmail = async (email) =>
-    (await db.execute({ sql: 'SELECT id, name, email FROM users WHERE email = ?', args: [email] })).rows[0];
+    (await db.execute({ sql: 'SELECT id, name, email, email_verified_at FROM users WHERE email = ?', args: [email] }))
+      .rows[0];
 
   async function collaborators(doc, includePrivate) {
     const shares = (
@@ -442,7 +445,11 @@ export function createDocumentService({ db, config, mailer, limiter, logger }) {
         'You are sharing too quickly. Please wait a few minutes.',
       );
       const link = `${config.appUrl || `http://localhost:${config.port}`}/#/d/${doc.id}`;
-      const target = await findUserByEmail(email);
+      const account = await findUserByEmail(email);
+      // With email delivery on, an account that has not confirmed its address is treated like an
+      // address with no account: the grant waits as an invitation until the address is confirmed.
+      // Otherwise someone could register an address they do not control and collect its shares.
+      const target = account && (!config.invitesRequireVerifiedEmail || account.email_verified_at) ? account : null;
 
       if (!target) {
         await db.execute({

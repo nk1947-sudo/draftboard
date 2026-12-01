@@ -28,6 +28,20 @@ const TOOLBAR = [
   ['blockquote', 'code-block', 'link'],
   ['clean'],
 ];
+// Quill ignores anything outside this list when converting HTML, so stored or pasted content
+// cannot introduce images, video, colours or fonts even if the server allowlist were bypassed.
+const FORMATS = [
+  'header',
+  'bold',
+  'italic',
+  'underline',
+  'strike',
+  'list',
+  'indent',
+  'blockquote',
+  'code-block',
+  'link',
+];
 const ACTIVITY_TEXT = {
   created: () => 'created the document',
   imported: (d) => `imported the document from ${d?.filename || 'a file'}`,
@@ -89,6 +103,7 @@ export async function editorView(docId) {
     theme: 'snow',
     placeholder: canEdit ? 'Start writing...' : '',
     readOnly: !canEdit,
+    formats: FORMATS,
     modules: { toolbar: canEdit ? TOOLBAR : false },
   });
   // Stored HTML goes through Quill's own converter, so only formats Quill knows can ever render.

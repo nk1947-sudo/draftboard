@@ -101,7 +101,7 @@ Every error from the API has this shape (`src/http/errors.js`):
 | `not_in_trash` | 409 | Restore or permanent delete on a document that is not in the trash | |
 | `conflict` | 409 | Ownership changed while a transfer was in progress | |
 | `payload_too_large` | 413 | JSON body over 2 MB | |
-| `document_too_large` | 413 | Document HTML over 500,000 characters, measured after sanitising | |
+| `document_too_large` | 413 | Submitted HTML over 2,000,000 characters, or over 500,000 characters once sanitised | |
 | `file_too_large` | 413 | Upload over 2 MiB, or a `.docx` whose archive declares more than 50 MiB of expanded data | |
 | `rate_limited` | 429 | Rate limit exceeded | `{ retryAfter }` (seconds) |
 | `internal_error` | 500 | Unexpected failure. The message is generic; use `requestId` to find the log entry. | |
@@ -126,7 +126,7 @@ No auth. Checks that the database is reachable and at the expected schema versio
 
 | Status | Body |
 | --- | --- |
-| 200 | `{ "status": "ready", "schemaVersion": 4, "expectedSchemaVersion": 4, "persistentStorage": true }` |
+| 200 | `{ "status": "ready", "schemaVersion": 5, "expectedSchemaVersion": 5, "persistentStorage": true }` |
 | 503 | Same fields with `"status": "schema_out_of_date"` |
 | 503 | `{ "status": "database_unavailable" }` |
 
@@ -370,7 +370,7 @@ Errors: `validation_error`.
 | `title` | string, trimmed, 1 to 200 characters | `Untitled document` |
 | `content` | string of HTML | empty |
 
-The content is sanitised before it is stored (see `docs/SECURITY.md`). The sanitised result may be at most 500,000 characters. The caller becomes the owner.
+The content is sanitised before it is stored (see `docs/SECURITY.md`). The submitted string may be at most 2,000,000 characters and the sanitised result at most 500,000 characters. The caller becomes the owner.
 
 `201`: `{ "id": "..." }`
 
@@ -422,7 +422,7 @@ Minimum role: editor. Renames the document, saves content, or both.
 | Field | Constraints |
 | --- | --- |
 | `title` | optional. string, trimmed, 1 to 200 characters |
-| `content` | optional. string of HTML, at most 500,000 characters after sanitising |
+| `content` | optional. string of HTML, at most 2,000,000 characters as submitted and 500,000 characters after sanitising |
 | `version` | positive integer. Required when `content` is present: the version the client last loaded |
 | `keepCurrentAsVersion` | optional boolean |
 
@@ -580,13 +580,21 @@ Owner only. Grants access by email, or changes the role of an existing collabora
 | `email` | valid email, trimmed, lowercased, max 254 characters | |
 | `role` | `viewer` or `editor` | `viewer` |
 
-`200`, when the email has an account:
+The outcome depends on the address and on the server setting `invitesRequireVerifiedEmail` (on when `RESEND_API_KEY` is set):
+
+| Address | Setting off | Setting on |
+| --- | --- | --- |
+| Has an account with a verified email | `collaborator`, access at once | `collaborator`, access at once |
+| Has an account whose email is not verified | `collaborator`, access at once | `invitation`; becomes a share when that account verifies its email |
+| Has no account | `invitation`; becomes a share when the address registers | `invitation`; becomes a share when the address registers and verifies its email |
+
+`200`, type `collaborator`:
 
 ```json
 { "type": "collaborator", "id": 2, "name": "Bob Okafor", "email": "bob@example.com", "role": "viewer" }
 ```
 
-`200`, when it does not (a pending invitation is stored; it becomes a share when that email registers, or, when `invitesRequireVerifiedEmail` is on, when the registered address is verified):
+`200`, type `invitation` (a pending invitation is stored, or its role updated):
 
 ```json
 { "type": "invitation", "email": "newhire@example.com", "role": "editor" }

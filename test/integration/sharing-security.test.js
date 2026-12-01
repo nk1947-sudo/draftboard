@@ -97,10 +97,23 @@ test('with email delivery on, an invitation only becomes access after the addres
     assert.equal((await invitee.get(`/documents/${id}`)).status, 404);
     assert.equal((await owner.get(`/documents/${id}`)).body.invitations.length, 1);
 
+    // Sharing a second document with that still-unconfirmed account also waits.
+    const second = (await owner.post('/documents', { title: 'Also sensitive' })).body.id;
+    const pending = await owner.put(`/documents/${second}/shares`, { email: 'invitee@example.com', role: 'viewer' });
+    assert.equal(pending.body.type, 'invitation');
+    assert.equal((await invitee.get(`/documents/${second}`)).status, 404);
+
     const token = /token=([\w-]+)/.exec(strict.mailer.outbox.findLast((m) => m.kind === 'email_verify').text)[1];
     assert.equal((await strict.client().post('/auth/verify-email', { token })).status, 200);
     assert.equal((await invitee.get(`/documents/${id}`)).body.role, 'editor');
+    assert.equal((await invitee.get(`/documents/${second}`)).body.role, 'viewer');
     assert.deepEqual((await owner.get(`/documents/${id}`)).body.invitations, []);
+    // Once confirmed, later shares apply at once.
+    const third = (await owner.post('/documents', {})).body.id;
+    assert.equal(
+      (await owner.put(`/documents/${third}/shares`, { email: 'invitee@example.com' })).body.type,
+      'collaborator',
+    );
   } finally {
     await strict.close();
   }

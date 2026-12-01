@@ -128,6 +128,17 @@ export const migrations = [
       `CREATE INDEX invitations_email ON invitations(email)`,
     ],
   },
+  {
+    id: 5,
+    name: 'trash_index_partial',
+    // The full index on deleted_at made the planner walk every live document (deleted_at IS NULL)
+    // for the list query. As a partial index it only serves the trash and the retention purge,
+    // and list queries go through the primary key from the caller's own document ids.
+    statements: [
+      `DROP INDEX IF EXISTS documents_deleted`,
+      `CREATE INDEX documents_trashed ON documents(deleted_at) WHERE deleted_at IS NOT NULL`,
+    ],
+  },
 ];
 
 /**

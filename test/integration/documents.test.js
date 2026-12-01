@@ -55,6 +55,11 @@ test('document input is validated', async () => {
   await check(await alice.patch(path, { content: '<p>x</p>' }), 400, 'validation_error');
   await check(await alice.patch(path, { content: '<p>x</p>', version: 'one' }), 400, 'validation_error');
   await check(await alice.patch(path, { content: 'x'.repeat(500_001), version: 1 }), 413, 'document_too_large');
+  // Markup the sanitiser removes does not count, up to a hard bound on the raw input.
+  const padded = `<p>ok</p>${'<span style="color:red"></span>'.repeat(20_000)}`;
+  assert.ok(padded.length > 500_000);
+  assert.equal((await alice.patch(path, { content: padded, version: 1 })).status, 200);
+  assert.equal((await alice.get(path)).body.content, '<p>ok</p>');
   await check(await alice.patch(path, { title: 'ok', owner_id: 2 }), 400, 'validation_error');
   await check(await alice.get('/documents/does-not-exist'), 404, 'not_found');
   await check(await alice.get('/documents/..%2F..%2Fetc'), 400, 'validation_error');

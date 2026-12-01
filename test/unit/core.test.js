@@ -135,6 +135,21 @@ test('migrations: a database from the first release is upgraded in place with it
   db.close();
 });
 
+test("the document list query is driven by the caller's own ids, not a scan of live documents", async () => {
+  const { config } = testConfig();
+  const db = await openDb(config);
+  const plan = await db.execute({
+    sql: `EXPLAIN QUERY PLAN SELECT d.id FROM documents d
+          WHERE d.id IN (SELECT id FROM documents WHERE owner_id = :me UNION SELECT doc_id FROM shares WHERE user_id = :me)
+            AND d.deleted_at IS NULL`,
+    args: { me: 1 },
+  });
+  const steps = plan.rows.map((r) => r.detail).join(' | ');
+  assert.match(steps, /SEARCH d USING (INDEX sqlite_autoindex_documents_1|PRIMARY KEY)/, steps);
+  assert.doesNotMatch(steps, /SCAN d\b|documents_deleted|documents_trashed/, steps);
+  db.close();
+});
+
 test('database: foreign keys are enforced', async () => {
   const { config } = testConfig({ seedDemo: false });
   const db = await openDb(config);

@@ -168,7 +168,7 @@ Primary key: (`doc_id`, `user_id`).
 
 ### invitations
 
-Access granted to an email address that has no account. `acceptInvitations` in `src/services/auth.js` converts the rows for an address into `shares` rows and deletes them. It runs in `verifyEmail` always, and in `register` only when `invitesRequireVerifiedEmail` is off (no `RESEND_API_KEY`).
+Access granted to an email address that has no account. When `invitesRequireVerifiedEmail` is on (`RESEND_API_KEY` set), a grant to an existing account whose email is not verified is also stored here. `acceptInvitations` in `src/services/auth.js` converts the rows for an address into `shares` rows and deletes them. It runs in `verifyEmail` always, and in `register` only when `invitesRequireVerifiedEmail` is off.
 
 | Column | Type | Purpose |
 | --- | --- | --- |
@@ -276,7 +276,7 @@ Primary keys and UNIQUE constraints create implicit indexes. They are listed wit
 | users (unique) | `email` | `findUserByEmail` in both services: login, registration, reset request, sharing |
 | documents (pk) | `id` | `getAccess`, every single-document read and write |
 | `documents_owner` | `owner_id, deleted_at, updated_at` | In `list`: the owned half of the reachable-id subquery (`SELECT id FROM documents WHERE owner_id = :me`), and the outer scan of the `owned` and `trash` views. Also `SELECT id FROM documents WHERE owner_id = ?` in account deletion. |
-| `documents_deleted` | `deleted_at` | `purgeExpired`: finding trashed documents older than the retention cutoff. See the note on the list query below. |
+| `documents_trashed` | `deleted_at`, partial: `WHERE deleted_at IS NOT NULL` | `purgeExpired`: finding trashed documents older than the retention cutoff. It holds entries for trashed documents only, so it cannot be chosen for the `deleted_at IS NULL` filter of the list query. It replaced the full index `documents_deleted` in migration 5. |
 | shares (pk) | `doc_id, user_id` | The `LEFT JOIN shares` in `getAccess` and `list`, the collaborator list, share upsert and revoke |
 | `shares_user` | `user_id` | In `list`: the shared half of the reachable-id subquery (`SELECT doc_id FROM shares WHERE user_id = :me`). Also `DELETE FROM shares WHERE user_id = ?` in account deletion. |
 | sessions (pk) | `id` | `resolveSession` on every authenticated request, logout |
@@ -304,16 +304,21 @@ d.id IN (SELECT id FROM documents WHERE owner_id = :me
 
 and then adds `d.deleted_at IS NULL` (or the trash condition) and the view filter. The subquery is always evaluated with two index lookups: `documents_owner` and `shares_user`.
 
-How the outer `documents d` table is walked depends on whether the database has planner statistics. Measured with `EXPLAIN QUERY PLAN` on the local SQLite driver, with 6,000 documents and 300 users in a scratch database:
+The outer `documents d` table is then reached through its primary key, one lookup per reachable id. `EXPLAIN QUERY PLAN` for the `all` view at schema version 5 (local SQLite driver, no `ANALYZE`):
 
-| Statistics | First plan step for the `all` view | Meaning |
-| --- | --- | --- |
-| None (the state the application leaves the database in; nothing runs `ANALYZE`) | `SEARCH d USING INDEX documents_deleted (deleted_at=?)` | Walks every document that is not in the trash and keeps the ones whose id is in the reachable set |
-| After `ANALYZE` | `SEARCH d USING INDEX sqlite_autoindex_documents_1 (id=?)` | Looks up only the reachable ids |
+```
+SEARCH d USING INDEX sqlite_autoindex_documents_1 (id=?)
+  SEARCH documents USING INDEX documents_owner (owner_id=?)
+  SEARCH shares USING INDEX shares_user (user_id=?)
+SEARCH o USING INTEGER PRIMARY KEY (rowid=?)
+SEARCH s USING INDEX sqlite_autoindex_shares_1 (doc_id=? AND user_id=?) LEFT-JOIN
+SEARCH st USING INDEX sqlite_autoindex_document_user_state_1 (user_id=? AND doc_id=?) LEFT-JOIN
+USE TEMP B-TREE FOR ORDER BY
+```
 
-The `shared`, `starred` and `recent` views behave like `all`. The `owned` and `trash` views add `d.owner_id = :me` and walk `documents_owner` in both cases. The plan on hosted libSQL was not measured.
+The `shared`, `starred` and `recent` views have the same shape. The `owned` and `trash` views add `d.owner_id = :me` and walk `documents_owner` for the outer table. The cost of a list request therefore depends on the number of documents the caller can reach, not on the number of documents in the database.
 
-So without statistics the default view still does work proportional to the number of live documents in the whole database, although the per-row work is now only an index entry and a membership test. At 6,000 documents the difference was about 2 ms against under 1 ms per query.
+This plan does not depend on planner statistics; the application never runs `ANALYZE`. Before migration 5 a full index on `deleted_at` existed, and the planner preferred it for `deleted_at IS NULL`, walking every live document. `test/unit/core.test.js` asserts that the filter is driven by the primary key and not by a `deleted_at` index. The plan on hosted libSQL was not measured.
 
 ### Queries with no supporting index
 
@@ -337,14 +342,22 @@ Users are referenced by email in subqueries, never by a fixed id, so seeding a d
 
 `migrate()` in `src/db/migrations.js` runs every time the database is opened (`openDb`).
 
-- **Versioned.** `migrations` is an ordered array of `{ id, name, statements, after? }`. Ids are sequential integers starting at 1. The current schema version is 4.
+- **Versioned.** `migrations` is an ordered array of `{ id, name, statements, after? }`. Ids are sequential integers starting at 1. The current schema version is 5.
 - **Forward-only.** There are no down migrations. A shipped migration is never edited; a change is a new migration.
 - **Atomic.** Each pending migration runs as one `db.batch(..., 'write')` containing its statements plus the `INSERT INTO schema_migrations` row. Either all of it is applied and recorded, or none of it.
 - **`schema_migrations`.** Created with `CREATE TABLE IF NOT EXISTS` before anything else. A migration whose id is in the table is skipped.
 - **`after` hook.** An optional async function that runs after the batch has committed. It exists for backfills that need application code. Migration 3 uses it to fill `content_text` from `content` with `htmlToText`. Hooks must be idempotent, because more than one instance can run the same hook (see the next point). Migration 3's hook only touches rows whose `content_text` is still empty.
 - **Concurrent cold starts.** Two instances can start at the same time and both see a migration as pending. One batch commits. The other fails (for example because a table already exists); the loser then re-reads `schema_migrations`, finds the migration recorded, and carries on. Both the winner and the loser then run the `after` hook. Any failure where the migration is not recorded afterwards is thrown as `Migration <id> (<name>) failed: ...` and stops startup.
 - **Limitation: the hook is not atomic with the migration.** The hook runs outside the batch. If every instance that saw the migration as pending stops between the commit and the end of the hook, the migration is recorded as applied and later starts skip it, hook included. The backfill then has to be completed by hand or by a follow-up migration.
-- **Adoption of older databases.** Migration 1 uses `CREATE TABLE IF NOT EXISTS`, so a database created before migrations existed is adopted and then upgraded by migrations 2 to 4. Later migrations add columns with `ALTER TABLE ... ADD COLUMN`.
+- **Adoption of older databases.** Migration 1 uses `CREATE TABLE IF NOT EXISTS`, so a database created before migrations existed is adopted and then upgraded by migrations 2 to 5. Later migrations add columns with `ALTER TABLE ... ADD COLUMN`.
+
+| Id | Name | What it does |
+| --- | --- | --- |
+| 1 | `initial_schema` | `users`, `documents`, `shares`, index `shares_user` |
+| 2 | `auth_sessions_tokens_rate_limits` | Adds `created_at`, `email_verified_at`, `password_changed_at` to `users`; creates `sessions`, `auth_tokens`, `rate_limits` and their indexes |
+| 3 | `document_management` | Adds `deleted_at`, `updated_by`, `content_text` to `documents`; creates `document_user_state`, `documents_owner`, `documents_deleted`; `after` hook backfills `content_text` |
+| 4 | `collaboration_versions_activity_invitations` | Creates `document_versions`, `activity`, `invitations` and their indexes |
+| 5 | `trash_index_partial` | Drops `documents_deleted`, creates the partial index `documents_trashed` on `deleted_at` for trashed rows only |
 
 `GET /api/ready` compares `MAX(id)` in `schema_migrations` with the last id in the array and returns 503 `schema_out_of_date` if they differ.
 
@@ -447,7 +460,7 @@ Numbers are from `src/config.js` and the constants at the top of `src/services/a
 
 Expired sessions and tokens are rejected by their queries whether or not they have been purged yet. Trash can outlive the 30 days by up to the time until the next run.
 
-Other size limits that bound row size: document HTML is at most 500,000 characters (`maxContentChars`), titles 200 characters, `sessions.user_agent` 300 characters.
+Other size limits that bound row size: stored document HTML is at most 500,000 characters (`maxContentChars`, applied after sanitising; raw input over four times that is rejected before sanitising), titles 200 characters, `sessions.user_agent` 300 characters.
 
 ## Backup and recovery
 
@@ -484,7 +497,7 @@ The design is one SQLite or libSQL database with a single writer, and one Expres
 | Search | `LIKE '%q%'` over `title` and `content_text`, no index, no ranking. Cost grows linearly with the amount of text scanned. | An FTS5 virtual table over title and `content_text`, kept in step on write |
 | Document size | `content` (up to 500,000 characters) is read whole on every open and written whole on every save. `content_text` roughly doubles the stored text. | Acceptable at this cap. A larger cap would need deltas or chunked storage. |
 | Version history | Up to 50 full copies of the content per document in `document_versions`, in the same database file as everything else. Worst case about 50 times the document size. | Move version bodies to object storage or a separate table/database, or store diffs |
-| List query | The reachable-id subquery uses `documents_owner` and `shares_user`. Without planner statistics the outer scan of the default view still walks the index entries of all live documents (see "The list query" under Indexes). It also runs a correlated `COUNT(*)` for `shareCount` per returned row and a second count query for `total`, sorts the caller's matches in memory, and uses `OFFSET` pagination. | Planner statistics kept current, keyset pagination, a denormalised share count |
+| List query | Cost follows the number of documents the caller can reach (see "The list query" under Indexes). For a user with many documents it still reads all of them for every page: it runs a second count query for `total`, sorts the matches in memory, uses `OFFSET` pagination, and runs a correlated `COUNT(*)` for `shareCount` per returned row. | Keyset pagination, a denormalised share count |
 | Activity | Grows without bound per document | A cap or time-based purge |
 | Reads | All reads go to the primary | Read replicas (Turso embedded replicas or equivalent) for list, open and export |
 | Housekeeping | `purgeExpired` runs at startup and every six hours in a long-running process; on serverless only at cold start | A scheduled job for the serverless deployment |

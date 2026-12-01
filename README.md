@@ -121,7 +121,7 @@ There is no session secret to configure: sessions are random tokens stored hashe
 ## Tests
 
 ```bash
-npm test                # unit + integration (79 tests)
+npm test                # unit + integration (80 tests)
 npm run test:coverage   # same, with a coverage report and an 80% threshold
 npm run test:e2e        # Playwright: 19 desktop tests + 1 mobile test, including accessibility scans
 npm run lint            # ESLint

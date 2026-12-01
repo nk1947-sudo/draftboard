@@ -1,96 +1,158 @@
-# Architecture note
+# Architecture
 
-## What I prioritised
+How Draftboard is put together and why. The reasoning behind individual choices, with the
+alternatives that were rejected, is in `ARCHITECTURE_DECISIONS.md`.
 
-The brief asks for depth in a few areas over shallow coverage. I picked three, in this order:
+## What was prioritised
 
-1. **Sharing that is actually enforced.** A sharing feature that only hides buttons is not a
-   sharing feature. Every document request goes through one server function, `loadDoc`, which
-   resolves the caller's role (owner, editor, viewer or none) and checks it against the role the
-   route needs. The UI reflects the role, but the server decides.
-2. **Not losing or corrupting work.** Autosave with a visible status, a save flushed before leaving
-   the editor, a retry on network failure, and a version check so one person's save cannot silently
-   overwrite another's.
-3. **Safe content.** Documents are HTML that one user writes and another user's browser renders.
-   That is a stored cross-site scripting risk, so I treated it as a core requirement and not polish.
+1. **Access control that is enforced in one place.** Every document operation goes through one
+   function, `getAccess` in `src/services/documents.js`, which resolves the caller's role and
+   checks it against what the operation needs. The UI reflects the role. The server decides.
+2. **Not losing work.** Autosave with a visible status, retry on failure, save on tab close, a
+   local draft that survives a crash or an expired session, version history, a trash with a
+   retention period, and conflict handling that never overwrites silently.
+3. **Safe content.** A document is HTML written by one person and rendered in another person's
+   browser. Every write passes an allowlist, the client never inserts stored HTML directly, and
+   the Content-Security-Policy allows scripts from this origin only.
 
-Everything else is as plain as I could make it.
+## System overview
 
-## Shape of the system
-
+```mermaid
+flowchart LR
+  subgraph Browser
+    UI[Views and UI toolkit<br/>web/js] --> Q[Quill editor<br/>web/vendor]
+    UI --> LS[(localStorage<br/>unsaved drafts)]
+  end
+  UI -- "fetch /api<br/>session cookie + X-CSRF-Token" --> MW
+  subgraph Express app
+    MW[Middleware<br/>request id, helmet, session, CSRF] --> RT[Routes<br/>validate with zod, delegate]
+    RT --> AU[Auth service]
+    RT --> DS[Document service]
+    AU --> RL[Rate limiter]
+    DS --> CT[Content<br/>sanitise, import, export]
+    AU --> ML[Mailer]
+    DS --> ML
+  end
+  AU --> DB[(libSQL / SQLite)]
+  DS --> DB
+  RL --> DB
+  ML -. HTTPS .-> RS[Resend]
 ```
-Browser (web/, plain JS + Quill editor)
-   |  JSON over fetch, signed HTTP-only cookie
-Express app (src/app.js)  -- one app, two entry points: server.js locally, api/index.js on Vercel
-   |  SQL
-libSQL client (src/db.js) -- SQLite file locally, hosted Turso database in production
+
+One process, one database. The same Express app is started two ways: `server.js` listens on a
+port and handles shutdown and housekeeping, and `api/index.js` exports the app for Vercel.
+
+## Layers
+
+| Layer | Location | Responsibility | Must not |
+|---|---|---|---|
+| Entry points | `server.js`, `api/index.js` | Load config, open the database, start or export the app | Contain logic |
+| App assembly | `src/app.js` | Build the app from config, database, logger and mailer. Health endpoints | Know about SQL |
+| Middleware | `src/http/middleware.js` | Request id and access log, session lookup, CSRF checks | Make authorisation decisions about documents |
+| Routes | `src/http/routes/` | Validate the request against a schema, call one service method, shape the response | Contain rules or SQL |
+| Schemas | `src/http/schemas.js` | The request contract for every endpoint | |
+| Services | `src/services/` | Rules, authorisation, SQL | Touch `req` or `res` |
+| Content | `src/content/` | Sanitising, file import, export | Touch the database |
+| Security | `src/security/` | Password hashing, tokens | |
+| Database | `src/db/` | Connection, migrations, seed, retention purge | |
+
+Services are created by factory functions that take their dependencies as arguments. That is
+what lets the tests start the real app against a temporary database with an in-memory mailer.
+
+## Request flow: saving a document
+
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant M as Middleware
+  participant R as Route
+  participant S as Document service
+  participant D as Database
+  B->>M: PATCH /api/documents/:id {content, version} + cookie + X-CSRF-Token
+  M->>D: look up session by SHA-256(cookie)
+  M->>M: origin check, CSRF token check
+  M->>R: req.user, req.session
+  R->>R: zod: body and params
+  R->>S: update(user, id, body)
+  S->>D: getAccess: role for this user and document
+  S->>S: cleanHtml(content), plain-text copy
+  S->>D: UPDATE ... WHERE id = ? AND version = ?
+  alt version matched
+    S->>D: checkpoint (fold or insert)
+    S-->>B: 200 {version, updatedAt}
+  else someone saved first
+    S-->>B: 409 version_conflict {version, updatedByName}
+  end
 ```
 
-Three tables: `users`, `documents` (owner, title, HTML content, version counter, timestamps) and
-`shares` (document, user, role).
+## Authentication flow
 
-## Decisions and tradeoffs
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant A as Auth service
+  participant D as Database
+  B->>A: POST /api/auth/login {email, password}
+  A->>D: rate limit: per IP, per email
+  A->>D: load user by email
+  A->>A: scrypt verify (a dummy hash if the user is unknown)
+  A->>D: INSERT session (SHA-256 of a random token, CSRF token, expiry)
+  A-->>B: Set-Cookie: session token (HttpOnly, SameSite=Lax), body {user, csrfToken}
+  Note over B: the client keeps csrfToken in memory<br/>and sends it as X-CSRF-Token
+```
 
-**No real-time collaboration.** This is the largest cut. Proper co-editing needs a CRDT or
-operational transforms plus a WebSocket service, which would have taken the whole timebox and left
-sharing and persistence thin. I chose optimistic concurrency instead: each save carries the version
-the client loaded, and the `UPDATE` only succeeds if the stored version still matches. A stale save
-gets a 409 and the editor shows a banner and stops autosaving. This is honest about its limit (the
-second writer has to reload) but it never loses the first writer's work. Renames do not bump the
-version, so renaming never conflicts with someone's typing.
+On a later page load the client calls `GET /api/session`, which returns the user and the CSRF
+token for the existing session.
 
-**Role-based sharing (viewer and editor).** This was listed as a stretch goal. I included it because
-it was one extra column and a rank comparison once `loadDoc` existed, and view-only access is the
-first thing a real user asks for. Only the owner can share, change roles, revoke or delete.
+## Authorisation model
 
-**404 for documents you cannot access.** Returning 403 would confirm that a document id exists.
-Missing and forbidden both return "Document not found".
+Three roles per document: owner (exactly one), editor, viewer. A user with no role gets 404 for
+every operation, the same as for a document that does not exist.
 
-**Content is stored as sanitised HTML.** Every write, from the editor or from a file import, passes
-through an allowlist (`cleanHtml` in `src/content.js`) that permits only the tags the toolbar can
-produce: no scripts, images, inline styles or event handlers, and links limited to http, https and
-mailto. On load the client hands the HTML to Quill's own converter, which builds the document from
-formats it knows, so there are two layers. A Content-Security-Policy header limits scripts to the
-app itself and the one CDN file, which is pinned with a Subresource Integrity hash.
+| Operation | Viewer | Editor | Owner |
+|---|---|---|---|
+| Read, export, duplicate, star, see who has access, see activity | yes | yes | yes |
+| Edit content, rename | | yes | yes |
+| See and restore version history | | yes | yes |
+| Leave the document | yes | yes | |
+| Share, change roles, remove people, revoke invitations | | | yes |
+| See collaborator emails and pending invitations | | | yes |
+| Transfer ownership | | | yes |
+| Move to trash, restore from trash, delete permanently | | | yes |
 
-**Seeded accounts with a real login.** The brief allows mocked auth. I used three seeded users with
-scrypt-hashed passwords and a signed, HTTP-only, SameSite=Lax cookie holding the user id. There is
-no session table, which keeps the app stateless and lets it run on serverless. The cost is that a
-session cannot be revoked server-side before it expires. There is no sign-up because it adds
-nothing to what is being evaluated.
+## Concurrency
 
-**Plain JavaScript front end, no build step.** The UI is three views and a dialog. A framework and
-bundler would have added setup and deploy risk without making the product better in this timebox.
-The editor is Quill 2, which gives the required formatting with good keyboard behaviour.
+Saves use optimistic concurrency. The document row has a `version` counter. A content save
+carries the version the client loaded, and the `UPDATE` has `AND version = ?` in its `WHERE`
+clause, so the check and the write are one atomic statement. Eight simultaneous saves from the
+same version produce exactly one success and seven conflicts (there is a test for this). Renames
+do not carry or bump the version, so renaming never conflicts with typing.
 
-**libSQL for storage.** Locally it is a SQLite file, so reviewers run `npm install && npm start`
-with no database to set up. In production the same client points at a hosted Turso database by
-changing one environment variable. One code path, real persistence in both places.
+When a save conflicts, the client stops autosaving and asks. "Keep my version" sends the save
+again against the current version with `keepCurrentAsVersion`, which first stores what is about
+to be replaced as a labelled checkpoint.
 
-**File import creates a new document.** Of the options in the brief, this is the one closest to how
-people use a document tool (bring an existing draft in and keep working). Conversion happens on the
-server (`mammoth` for Word, `marked` for Markdown), then goes through the same sanitiser as editor
-saves. Type and size limits are checked on the server and shown in the UI.
+Single-use tokens and rate-limit counters use the same approach: one conditional statement, no
+read-then-write.
 
-## Validation and errors
+## Front end
 
-Inputs are validated on the server: title length, content size, role values, file type and size,
-a version number on content saves. All API errors are JSON with a readable `error` message that the
-UI shows. Unexpected errors are logged and returned as a generic message, with no stack traces.
+No framework and no build step. `web/js/main.js` maps the URL hash to a view. Each view module
+returns a DOM node and, where needed, a `leave` hook that saves before navigation. `ui.js`
+provides the element builder, icons, toasts, menus and dialogs. Dialogs use the native
+`<dialog>` element, which supplies the focus trap and Escape handling.
 
-## Testing
+The design system is a set of CSS custom properties at the top of `web/style.css` (colour, type
+scale, spacing, radius, elevation) and a small set of components (button, field, badge, avatar,
+menu, dialog, toast, state block) that every screen is built from.
 
-`npm test` starts the real Express app against a temporary database and exercises it over HTTP.
-The tests cover what would hurt most if it broke: unauthenticated and forged-cookie access, the
-full sharing lifecycle (private, viewer, editor, revoke), sanitising of hostile HTML, stale-save
-rejection, and file import including bad types, a fake `.docx` and an oversized file.
+## Data
 
-## Known limits
+Nine tables. See `DATABASE.md` for the schema, the ER diagram, indexes, migrations and retention.
 
-- The share dialog suggests other users' emails. Fine for seeded demo accounts, not for a real
-  directory.
-- No rate limit on login.
-- State-changing requests rely on SameSite=Lax cookies for CSRF protection. A production build
-  would add a CSRF token.
-- Imported Word tables and images are dropped to text.
-- The Quill editor is loaded from a CDN, so the editor needs internet access even when run locally.
+## What this design does not do
+
+- Real-time co-editing. See ADR-7.
+- Horizontal write scaling. One SQLite or libSQL database. See ADR-10.
+- Background jobs. Housekeeping runs at startup and on a timer in the long-running process.
+  On serverless it runs at cold start only.
