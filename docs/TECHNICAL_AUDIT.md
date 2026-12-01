@@ -70,7 +70,7 @@ Severity: **Critical** (exploitable or data loss), **High** (serious weakness or
 
 | # | Sev | Finding | Status |
 |---|---|---|---|
-| T1 | Medium | 6 tests, integration only. No unit tests, no browser tests, no coverage measurement. | Fixed. 80 unit and integration tests (98% line coverage of `src/`), 20 Playwright tests |
+| T1 | Medium | 6 tests, integration only. No unit tests, no browser tests, no coverage measurement. | Fixed. 81 unit and integration tests (98% line coverage of `src/`), 20 Playwright tests |
 | T2 | Medium | No CI. Nothing stopped a broken commit reaching `main`. | Fixed. GitHub Actions: lint, format, tests with a coverage gate, dependency audit, E2E, Docker build with health check, CodeQL |
 | T3 | Low | No health endpoint, so a host could not tell a working instance from a broken one. | Fixed. `/api/health` and `/api/ready` |
 | T4 | Low | No container image, Vercel only. | Fixed. Dockerfile with a non-root user, volume and health check, built and probed in CI |

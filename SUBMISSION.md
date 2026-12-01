@@ -63,7 +63,7 @@ search, trash and restore. Rich text formatting. Import of `.txt`, `.md`, `.docx
 Word, Markdown, HTML, text and PDF (print). Sharing with viewer and editor roles, invitations,
 role change, revoke, leave, ownership transfer. Version history with preview and restore.
 Conflict detection and resolution. Registration, sign in, password change and reset, session
-management, account deletion. 80 server tests and 20 browser tests pass.
+management, account deletion. 81 server tests and 20 browser tests pass.
 
 **Deliberately not built:** real-time co-editing with live cursors, comments, tables and images
 in documents. Reasons are in `docs/ARCHITECTURE_DECISIONS.md` (ADR-7 and ADR-12).

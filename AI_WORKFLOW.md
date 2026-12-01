@@ -81,7 +81,7 @@ was found.
 
 | What | How | Result on the last run |
 |---|---|---|
-| Server logic and security | Unit and integration tests over real HTTP against a temporary database | 80 tests, 80 passing |
+| Server logic and security | Unit and integration tests over real HTTP against a temporary database | 81 tests, 81 passing |
 | Coverage of `src/` | Node's built-in coverage, 80% threshold enforced | 98% lines, 94% branches, 96% functions |
 | User flows | Playwright, desktop and phone profiles | 20 tests, 20 passing |
 | Accessibility | axe-core WCAG 2.1 A and AA scans on every main screen, keyboard tests | 0 violations |

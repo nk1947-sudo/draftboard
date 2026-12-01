@@ -179,3 +179,16 @@ test('rate limiter: allows up to the limit, then blocks until the window passes'
   assert.equal((await db.execute(`SELECT COUNT(*) AS n FROM rate_limits WHERE key = 'k'`)).rows[0].n, 0);
   db.close();
 });
+
+test('access-log route labels never carry ids, numbers or email addresses', async () => {
+  const { routeLabel } = await import('../../src/http/middleware.js');
+  const id = '1f3a864c-3dd0-476b-ab92-94c3448bb0f1';
+  assert.equal(routeLabel(`/api/documents/${id}`), '/api/documents/:id');
+  assert.equal(routeLabel(`/api/documents/${id}/versions/42/restore`), '/api/documents/:id/versions/:n/restore');
+  assert.equal(
+    routeLabel(`/api/documents/${id}/invitations/someone%40example.com`),
+    '/api/documents/:id/invitations/:email',
+  );
+  assert.equal(routeLabel(`/api/account/sessions/${id}`), '/api/account/sessions/:id');
+  assert.equal(routeLabel('/api/documents'), '/api/documents');
+});

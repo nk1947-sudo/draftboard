@@ -320,9 +320,14 @@ export async function editorView(docId) {
               text: 'You can no longer edit this document. Your unsaved text is still on screen so you can copy it.',
             }),
           );
-        } else if (err.code !== 'unauthenticated') {
+        } else if (err.status === 0 || err.status === 429 || err.status >= 500) {
+          // Temporary problems: offline, rate limited, server error. Try again shortly.
           setStatus(`Not saved. Retrying... (${err.message})`, 'error');
           saveTimer = setTimeout(save, 5000);
+        } else if (err.code !== 'unauthenticated') {
+          // The server rejected this content (too large, invalid). Retrying would fail the same way.
+          // The text stays on screen and in the local draft; the next edit tries again.
+          setStatus(`Not saved: ${err.message}`, 'error');
         }
       })
       .finally(() => {

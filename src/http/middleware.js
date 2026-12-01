@@ -16,11 +16,13 @@ export function requestContext(logger) {
     req.log = logger.child({ requestId: req.id });
     res.set('X-Request-Id', req.id);
     const started = process.hrtime.bigint();
+    // Captured now: routers rewrite req.path while the request moves through them.
+    const path = req.originalUrl.split('?')[0];
     res.on('finish', () => {
-      if (!req.path.startsWith('/api/')) return;
+      if (!path.startsWith('/api/')) return;
       req.log.info('request', {
         method: req.method,
-        route: req.route ? req.baseUrl + req.route.path : req.path.replace(/[0-9a-f-]{36}/g, ':id'),
+        route: routeLabel(path),
         status: res.statusCode,
         durationMs: Number((process.hrtime.bigint() - started) / 1_000_000n),
         userId: req.user?.id ?? null,
@@ -29,6 +31,16 @@ export function requestContext(logger) {
     next();
   };
 }
+
+/**
+ * The request path with identifiers replaced, so logs group by endpoint and never carry ids,
+ * numeric keys or email addresses: /api/documents/<uuid>/invitations/a@b.c -> .../:id/invitations/:email
+ */
+export const routeLabel = (path) =>
+  path
+    .replace(/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\/|$)/gi, '/:id')
+    .replace(/\/\d+(?=\/|$)/g, '/:n')
+    .replace(/(\/invitations\/)[^/]+/, '$1:email');
 
 export const clientInfo = (req) => ({ ip: req.ip || 'unknown', userAgent: req.get('user-agent') });
 
