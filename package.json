@@ -1,0 +1,22 @@
+{
+  "name": "draftboard",
+  "version": "1.0.0",
+  "description": "Lightweight collaborative document editor: rich text, file import, role-based sharing.",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@libsql/client": "^0.18.0",
+    "cookie-parser": "^1.4.7",
+    "express": "^5.3.0",
+    "mammoth": "^1.13.0",
+    "marked": "^18.4.0",
+    "multer": "^2.5.0",
+    "sanitize-html": "^2.18.2"
+  }
+}

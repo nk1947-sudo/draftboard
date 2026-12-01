@@ -1,0 +1,4 @@
+Plain text sample
+
+Each line becomes a paragraph.
+Special characters like <b> and & are kept as text, not HTML.
