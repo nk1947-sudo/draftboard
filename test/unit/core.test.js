@@ -192,3 +192,29 @@ test('access-log route labels never carry ids, numbers or email addresses', asyn
   assert.equal(routeLabel(`/api/account/sessions/${id}`), '/api/account/sessions/:id');
   assert.equal(routeLabel('/api/documents'), '/api/documents');
 });
+
+test('the serverless entry loads on runtimes without require() of ES modules (Vercel)', async () => {
+  // Vercel's Node runtime cannot require() an ES-only package from CommonJS. Node 22 locally can,
+  // which once hid a dependency that crashed every request in production.
+  const { execFileSync } = await import('node:child_process');
+  const out = execFileSync(
+    process.execPath,
+    [
+      '--no-experimental-require-module',
+      '--input-type=module',
+      '-e',
+      "await import('./api/index.js'); console.log('loaded')",
+    ],
+    {
+      env: {
+        ...process.env,
+        VERCEL: '1',
+        LOG_LEVEL: 'silent',
+        TURSO_DATABASE_URL: 'libsql://example.turso.io',
+        TURSO_AUTH_TOKEN: 'x',
+      },
+      encoding: 'utf8',
+    },
+  );
+  assert.match(out, /loaded/);
+});
