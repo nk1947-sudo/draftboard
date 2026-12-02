@@ -169,16 +169,14 @@ export async function editorView(docId) {
     livePeople.replaceChildren(
       el('span', { class: 'live-dot', attrs: { 'aria-hidden': 'true' } }),
       el('span', { class: 'small', text: people.length ? `Live · ${people.length} here` : 'Live' }),
-      ...people
-        .slice(0, 4)
-        .map((p) =>
-          el('span', {
-            class: 'avatar',
-            text: initials(p.name),
-            title: `${p.name} is here`,
-            style: `background:${p.color};color:#fff`,
-          }),
-        ),
+      ...people.slice(0, 4).map((p) =>
+        el('span', {
+          class: 'avatar',
+          text: initials(p.name),
+          title: `${p.name} is here`,
+          style: `background:${p.color};color:#fff`,
+        }),
+      ),
     );
     livePeople.setAttribute(
       'aria-label',
