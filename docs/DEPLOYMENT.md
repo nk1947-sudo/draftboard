@@ -11,11 +11,25 @@ Draftboard has two entry points that build the same Express app (`createApp` in 
 
 Read this before relying on the steps below.
 
-- The app has been run on the development machine with `npm start` and under Playwright only.
-- The Vercel deployment has not been verified from this machine. The Vercel steps are derived from `vercel.json`, `api/index.js` and `src/config.js`.
-- The Docker image has not been built or run on this machine. The `docker` job in `.github/workflows/ci.yml` builds it and waits for `/api/ready`; that job is the only check of the image.
+- **Vercel and Turso: deployed and checked** on 2026-12-01 at https://draftboard-psi.vercel.app. `/api/ready`
+  reported `ready`, schema version 5, `persistentStorage: true`. A scripted check against the live
+  site passed: demo sign-in, save, sanitising, stale-save 409, share as viewer, viewer write 403,
+  revoke, Markdown export, Markdown import, version history, cross-site request refused. The
+  dashboard and editor were also opened in a browser with no console errors.
+- The Docker image has not been built or run on the development machine. The `docker` job in
+  `.github/workflows/ci.yml` builds it and waits for `/api/ready`; that job is the only check of it.
 - No staging environment has been created.
-- Email delivery through Resend and the hosted Turso database are not covered by the tests (see [TESTING.md](TESTING.md)).
+- Email delivery through Resend is not configured on the live site and has not been tested.
+
+## Known pitfall: CommonJS packages that load ES-only dependencies
+
+Vercel's Node runtime cannot `require()` an ES-module-only package from CommonJS. Node 22.12 and
+later can, so this kind of break does not show up locally. It happened once: `sanitize-html`
+2.18 loads `htmlparser2` 12, which is ES only, and every request on Vercel failed with
+`ERR_REQUIRE_ESM` and `FUNCTION_INVOCATION_FAILED`. The fix is an `overrides` entry in
+`package.json` that keeps `htmlparser2` at 10.1.0 (CommonJS and ESM) under the patched
+`sanitize-html`. A unit test loads `api/index.js` with `--no-experimental-require-module`, which
+reproduces Vercel's behaviour, so a dependency upgrade that reintroduces the problem fails CI.
 
 ## Path 1: Vercel and Turso
 

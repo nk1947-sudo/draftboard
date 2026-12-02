@@ -4,7 +4,7 @@
 
 ## Links
 
-- **Live product:** TODO(Kaustubh): paste the deployed URL
+- **Live product:** https://draftboard-psi.vercel.app
 - **Walkthrough video:** TODO(Kaustubh): paste the video URL (also in `VIDEO_URL.txt`)
 - **Source repository:** https://github.com/nk1947-sudo/draftboard
 

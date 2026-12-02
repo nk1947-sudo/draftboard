@@ -63,6 +63,16 @@ was found.
 - A failed sign-in while signed in ended the existing session.
 - Three endpoints that send email or check passwords had no rate limit.
 
+**Found only after deploying**
+- Every request on Vercel failed with `FUNCTION_INVOCATION_FAILED`. The runtime logs showed
+  `ERR_REQUIRE_ESM`: the HTML sanitiser loads an ES-only dependency with `require()`, which Node
+  22 on the development machine allows and Vercel's runtime does not. All local tests had passed.
+  The first fix that came to mind, downgrading the sanitiser, was rejected after checking
+  `npm audit`: the older version has four published XSS bypasses, and it is the component that
+  keeps shared documents safe. The shipped fix keeps the patched sanitiser and pins only its
+  parser through an npm override. A test now reproduces Vercel's loader behaviour so this cannot
+  come back unnoticed.
+
 **Found by reading and running the code**
 - Word import dropped underline. Plain-text import added an empty paragraph.
 - A regular expression for code-block export left an unbalanced closing tag. Caught before it
@@ -88,13 +98,16 @@ was found.
 | Code quality | ESLint and Prettier | clean |
 | Dependencies | `npm audit` | 0 known vulnerabilities at the time of writing |
 | Clean-machine build | GitHub Actions on Linux: lint, tests, audit, Playwright, container build with health check | all jobs passing on the first run |
+| Live deployment | Scripted run of the main flows against the deployed site, plus a browser check | 23 checks passing, no console errors |
 
 ## What was not verified
 
 Stated plainly, because a claim without a check is not worth much:
 
-- The Vercel deployment and the hosted database. Tests run on the local SQLite driver.
-- Real email delivery. Tests use an in-memory outbox.
+- The full automated suites against the hosted database. They run on the local SQLite driver;
+  the live site was checked with a shorter scripted run.
+- Real email delivery. It is not configured on the live site. Tests use an in-memory outbox.
+- Word export on the live site. It is covered by local tests only.
 - The Docker image by hand. It is built and health-checked by the CI job only.
 - Browsers other than Chromium.
 

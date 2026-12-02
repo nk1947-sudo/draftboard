@@ -115,16 +115,14 @@ operations, contributing, and this roadmap.
 
 ## Not verified
 
-These are implemented but could not be exercised from the development machine:
-
-- The Vercel deployment and the hosted Turso database. All tests run on the local SQLite driver.
-- Email delivery through Resend. Tests use an in-memory outbox.
+- Email delivery through Resend. Not configured on the live site. Tests use an in-memory outbox.
+- The automated test suites run on the local SQLite driver. The hosted Turso database was checked
+  by a scripted run of the main flows against the live site (https://draftboard-psi.vercel.app), not by the full suites.
 - The Docker image has only been built and health-checked in CI, never run by hand.
 
 ## Next steps, in order
 
-1. Deploy to Vercel with Turso, confirm `/api/ready` reports `persistentStorage: true`, and run
-   the E2E suite against the deployed URL.
+1. Point the Playwright suite at the deployed URL as well as the local server.
 2. Configure Resend and send one real reset email.
 3. Add an error tracker.
 4. Decide on real-time editing based on how often users actually hit the conflict dialog. The
