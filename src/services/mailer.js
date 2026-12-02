@@ -32,6 +32,8 @@ export function createMailer(config, logger) {
       host: smtp.host,
       port: smtp.port,
       secure: smtp.port === 465,
+      // On other ports the connection starts plain and must upgrade, or credentials would go out unencrypted.
+      requireTLS: smtp.port !== 465,
       auth: { user: smtp.user, pass: smtp.pass },
       connectionTimeout: 10_000,
       greetingTimeout: 10_000,

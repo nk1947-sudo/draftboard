@@ -7,8 +7,8 @@ All endpoints are under `/api`. The route definitions are in `src/app.js`, `src/
 ### Format
 
 - Request bodies are JSON (`Content-Type: application/json`), except `POST /api/documents/import`, which is `multipart/form-data`.
+- Responses are JSON, except `GET /api/documents/:id/export`, which returns a file, and the two Google sign-in endpoints, which answer with `302` redirects.
 - The JSON body limit is 2 MB (`express.json({ limit: '2mb' })`). Larger bodies return `413 payload_too_large`.
-- Responses are JSON, except `GET /api/documents/:id/export`, which returns a file.
 - Every API response carries `Cache-Control: no-store` and an `X-Request-Id` header. A client may send its own `X-Request-Id` (8 to 64 characters of `A-Z a-z 0-9 _ -`); otherwise the server generates a UUID.
 - Timestamps are ISO 8601 UTC strings, for example `2026-01-02T10:00:00.000Z`.
 - Object schemas for request bodies are strict: an unknown field returns `400 validation_error`. Query strings are not strict: unknown query parameters are ignored.
@@ -16,7 +16,7 @@ All endpoints are under `/api`. The route definitions are in `src/app.js`, `src/
 
 ### Session cookie
 
-Signing in or registering sets a session cookie:
+Signing in (with a password or with Google) or registering sets a session cookie:
 
 | Property | Value |
 | --- | --- |
@@ -55,7 +55,8 @@ Rate limits are fixed-window counters stored in the database (`src/services/rate
 | `resetPerEmail` | 3 | 60 minutes | `POST /api/auth/password-reset/request`, per email. Exceeding it does not return 429: the response is still 202 and no email is sent. |
 | `sharePerUser` | 60 | 60 minutes | `PUT /api/documents/:id/shares`, per signed-in user, across all documents. Every call counts, including role changes. |
 | `verificationPerUser` | 5 | 60 minutes | `POST /api/account/verification`, per signed-in user. Not counted once the email is verified. |
-| `passwordCheckPerUser` | 10 | 15 minutes | `POST /api/account/password` and `DELETE /api/account` together, per signed-in user. Every call counts, including ones with the correct password, and the counter is not reset by success. |
+| `passwordCheckPerUser` | 10 | 15 minutes | `POST /api/account/password` and `DELETE /api/account` together, per signed-in user. Every call counts, including ones with the correct password or email confirmation, and the counter is not reset by success. |
+| `googlePerIp` | 30 | 15 minutes | `GET /api/auth/google/start`, per client IP |
 
 No other endpoint is rate limited.
 
@@ -91,12 +92,13 @@ Every error from the API has this shape (`src/http/errors.js`):
 | `not_a_collaborator` | 400 | Ownership transfer target has no share on the document | |
 | `unauthenticated` | 401 | No valid session | |
 | `invalid_credentials` | 401 | Login: wrong email or password | |
-| `invalid_credentials` | 403 | Change password or delete account: the supplied current password is wrong | |
+| `invalid_credentials` | 403 | Change password or delete account: the supplied current password is wrong, or (delete account, account without a password) the typed email does not match | |
 | `forbidden` | 403 | Caller has access to the document but not the role the operation needs | |
 | `csrf_origin_mismatch` | 403 | Cross-site request | |
 | `csrf_token_invalid` | 403 | `X-CSRF-Token` missing or wrong | |
 | `not_found` | 404 | Unknown route, unknown document, document the caller cannot access, document in the trash (for normal operations), unknown version, share, invitation or session | |
 | `email_taken` | 409 | Registration with an email that already has an account | |
+| `google_account_mismatch` | 409 | Google sign-in: the email is already linked to a different Google account. Internal only: the callback turns every failure into a redirect, so this code appears in the server log (`google_sign_in_failed`), never in a response. | |
 | `version_conflict` | 409 | Content save carried a stale `version` | `{ version, updatedAt, updatedByName }` (current state) |
 | `not_in_trash` | 409 | Restore or permanent delete on a document that is not in the trash | |
 | `conflict` | 409 | Ownership changed while a transfer was in progress | |
@@ -105,6 +107,8 @@ Every error from the API has this shape (`src/http/errors.js`):
 | `file_too_large` | 413 | Upload over 2 MiB, or a `.docx` whose archive declares more than 50 MiB of expanded data | |
 | `rate_limited` | 429 | Rate limit exceeded | `{ retryAfter }` (seconds) |
 | `internal_error` | 500 | Unexpected failure. The message is generic; use `requestId` to find the log entry. | |
+
+`google_failed` (400 or 502) is also internal: `src/services/google.js` raises it for every rejected Google callback, and the route turns it into a redirect to `/#/login?error=google`.
 
 Errors that any endpoint can return and that are not repeated in the endpoint tables: `invalid_json`, `payload_too_large`, `csrf_origin_mismatch`, `csrf_token_invalid` (non-GET requests), `unauthenticated` (endpoints that require a session), `internal_error`.
 
@@ -126,7 +130,7 @@ No auth. Checks that the database is reachable and at the expected schema versio
 
 | Status | Body |
 | --- | --- |
-| 200 | `{ "status": "ready", "schemaVersion": 5, "expectedSchemaVersion": 5, "persistentStorage": true }` |
+| 200 | `{ "status": "ready", "schemaVersion": 6, "expectedSchemaVersion": 6, "persistentStorage": true }` |
 | 503 | Same fields with `"status": "schema_out_of_date"` |
 | 503 | `{ "status": "database_unavailable" }` |
 
@@ -139,8 +143,19 @@ No auth. Checks that the database is reachable and at the expected schema versio
 Returned as `user` by several endpoints:
 
 ```json
-{ "id": 4, "name": "Dana Reyes", "email": "dana@example.com", "emailVerified": false, "createdAt": "2026-01-02T10:00:00.000Z" }
+{
+  "id": 4,
+  "name": "Dana Reyes",
+  "email": "dana@example.com",
+  "emailVerified": false,
+  "hasPassword": true,
+  "googleLinked": false,
+  "createdAt": "2026-01-02T10:00:00.000Z"
+}
 ```
+
+- `hasPassword`: `false` for an account that has no password, because it was created through Google or because Google sign-in took it over while its email was unverified. Such an account cannot sign in with a password, and confirms account deletion with its email address instead.
+- `googleLinked`: `true` once a Google account has been linked (`users.google_sub` is set).
 
 ### GET /api/session
 
@@ -149,18 +164,69 @@ No auth. Boot information for a client.
 `200`:
 
 ```json
-{ "user": null, "csrfToken": null, "demo": null }
+{ "user": null, "csrfToken": null, "demo": null, "googleEnabled": false }
 ```
 
 - `user`: the user object, or `null` when signed out.
 - `csrfToken`: the session's CSRF token, or `null` when signed out.
 - `demo`: `null`, or `{ "password": "...", "users": [{ "name", "email" }] }` when demo data is enabled (`SEED_DEMO_DATA=true`, or by default outside production).
+- `googleEnabled`: `true` when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set. The client shows "Continue with Google" only then.
+
+### GET /api/auth/google/start
+
+No auth. Exists only when Google sign-in is configured; otherwise the route is not registered and returns `404 not_found`. Meant to be opened by the browser as a normal navigation (a link), not called with `fetch`.
+
+| Query parameter | Constraints |
+| --- | --- |
+| `returnTo` | optional string, max 200 characters. The in-app route to open after sign-in. Only `#/d/<id>` (id of 1 to 64 word characters or `-`), `#/docs`, `#/docs/<lowercase letters>` and `#/settings` are kept; anything else, or no value, becomes `#/docs` (`safeReturnTo` in `src/services/google.js`). |
+
+`302` to `https://accounts.google.com/o/oauth2/v2/auth` with `response_type=code`, `scope=openid email profile`, `state`, `nonce`, `code_challenge` (S256), `prompt=select_account`, and `redirect_uri` set to `<APP_URL>/api/auth/google/callback` (or the request's own origin when `APP_URL` is not set). The response also sets the state cookie:
+
+| Property | Value |
+| --- | --- |
+| Name | `draftboard_oauth` in development and test, `__Host-draftboard_oauth` in production |
+| Value | The `state` sent to Google |
+| Attributes | `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` in production, `Max-Age` 10 minutes |
+
+Errors: `validation_error`, `rate_limited` (`googlePerIp`). These are returned as JSON error responses, not redirects.
+
+### GET /api/auth/google/callback
+
+No auth. Exists only when Google sign-in is configured (`404 not_found` otherwise). Google redirects the browser here; clients do not call it directly.
+
+| Query parameter | Constraints |
+| --- | --- |
+| `code` | optional string, max 2048 characters |
+| `state` | optional string, max 200 characters |
+| `error` | optional string, max 200 characters |
+
+A query parameter over its length limit is rejected with a JSON `400 validation_error` before the handler runs. Otherwise the state cookie is cleared and the response is a `302`:
+
+| Outcome | Location |
+| --- | --- |
+| Signed in | `/<returnTo>`, for example `/#/d/<id>`, with a `Set-Cookie` header for a new session. If the request already carried a session, that session is deleted. |
+| `error=access_denied` (the person cancelled at Google) | `/#/login` |
+| Any other failure | `/#/login?error=google` |
+
+A failure is anything that stops the sign-in: missing `code` or `state`; `state` not equal to the state cookie; state unknown, expired or already used; Google unreachable or refusing the code; an identity token whose issuer, audience, expiry, nonce, `email_verified`, `sub` or `email` does not check out; or an email already linked to a different Google account (`google_account_mismatch`). The reason is logged as `google_sign_in_failed` with the error code and is not shown to the client.
+
+On success the account is chosen as follows (`signInWithGoogle` in `src/services/auth.js`):
+
+| Situation | Result |
+| --- | --- |
+| A user already has this Google account id | That user is signed in |
+| A user with this email exists, has a verified email and no Google account | The Google account is linked. The password, if any, keeps working. |
+| A user with this email exists and the email is not verified | The account is taken over: its password stops working (`hasPassword` becomes `false`), the email is marked verified, all of its sessions and reset and verification tokens are deleted, and the Google account is linked |
+| A user with this email exists and is linked to another Google account | Refused (`google_account_mismatch`) |
+| No user with this email | A new account is created with the email marked verified, no password, and the name from Google (or the part of the email before `@`), cut to 80 characters |
+
+In every successful case pending invitations addressed to the email become shares straight away, because Google has confirmed the address.
 
 ### POST /api/auth/register
 
 No auth. Creates an account, signs it in, and sends a verification email.
 
-Pending invitations addressed to the email are handled according to the server setting `invitesRequireVerifiedEmail`, which is on when `RESEND_API_KEY` is set. When it is on, the invitations stay pending until the address is confirmed through `POST /api/auth/verify-email`. When it is off (no mail delivery configured), they become shares at registration.
+Pending invitations addressed to the email are handled according to the server setting `invitesRequireVerifiedEmail`, which is on when SMTP (`SMTP_USER` and `SMTP_PASS`) or `RESEND_API_KEY` is set. When it is on, the invitations stay pending until the address is confirmed through `POST /api/auth/verify-email`. When it is off (no mail delivery configured), they become shares at registration.
 
 | Field | Constraints |
 | --- | --- |
@@ -183,6 +249,8 @@ No auth. If the request already carries a session, that session is deleted once 
 
 `200`: `{ "user": { ... }, "csrfToken": "..." }` and a `Set-Cookie` header with a new session.
 
+An account without a password (`hasPassword: false`) cannot sign in here; it gets `invalid_credentials`.
+
 Errors: `validation_error`, `invalid_credentials` (401, same message for an unknown email and a wrong password), `rate_limited` (`loginPerIp`, `loginPerEmail`). The per-email limit is checked before the password, so a locked email returns 429 even with the correct password.
 
 ### POST /api/auth/logout
@@ -199,7 +267,7 @@ No auth.
 | --- | --- |
 | `email` | valid email, trimmed, lowercased, max 254 characters |
 
-`202`: `{ "ok": true }`, whether or not the email has an account. If it does, and the per-email limit has not been exceeded, a single-use reset link valid for 1 hour is emailed. Requesting a new link invalidates the previous one.
+`202`: `{ "ok": true }`, whether or not the email has an account. If it does, and the per-email limit has not been exceeded, a single-use reset link valid for 1 hour is emailed. Requesting a new link invalidates the previous one. This also applies to an account without a password; completing the reset gives it one.
 
 Errors: `validation_error`, `rate_limited` (`resetPerIp` only).
 
@@ -253,6 +321,8 @@ All endpoints in this section require a session.
 
 `200`: `{ "ok": true }`. All other sessions of the user are deleted; the current one stays valid. Outstanding reset and verification tokens are deleted.
 
+An account without a password always gets `invalid_credentials` here, because there is no current password to match.
+
 Errors: `validation_error`, `invalid_credentials` (403), `rate_limited` (`passwordCheckPerUser`).
 
 ### POST /api/account/verification
@@ -303,7 +373,10 @@ Errors: `validation_error`, `not_found` (also returned for another user's sessio
 
 | Field | Constraints |
 | --- | --- |
-| `password` | string, 1 to 128 characters (the current password) |
+| `password` | optional string, 1 to 128 characters. The current password. Required for an account that has a password. |
+| `confirmEmail` | optional string, max 254 characters. The account's email address, for an account without a password (`hasPassword: false`). Compared after trimming and lowercasing. |
+
+At least one of the two must be present, or the response is `400 validation_error`. An account with a password must send the correct `password`; `confirmEmail` is not accepted in its place. An account without a password must send a matching `confirmEmail`.
 
 `200`: `{ "ok": true }`, and the cookie is cleared. Deletes the user, every document they own (including documents shared with other people), their shares, stars, pending invitations addressed to them, tokens and sessions. Their edits in other people's documents remain, without attribution.
 
@@ -580,7 +653,7 @@ Owner only. Grants access by email, or changes the role of an existing collabora
 | `email` | valid email, trimmed, lowercased, max 254 characters | |
 | `role` | `viewer` or `editor` | `viewer` |
 
-The outcome depends on the address and on the server setting `invitesRequireVerifiedEmail` (on when `RESEND_API_KEY` is set):
+The outcome depends on the address and on the server setting `invitesRequireVerifiedEmail` (on when SMTP or `RESEND_API_KEY` is set):
 
 | Address | Setting off | Setting on |
 | --- | --- | --- |
@@ -649,7 +722,7 @@ curl -s -c cookies.txt \
   -H 'Content-Type: application/json' \
   -d '{"email":"you@example.com","password":"your-password"}' \
   http://localhost:3000/api/auth/login
-# {"user":{"id":4,"name":"You","email":"you@example.com","emailVerified":false,"createdAt":"..."},"csrfToken":"kq3...Zw"}
+# {"user":{"id":4,"name":"You","email":"you@example.com","emailVerified":false,"hasPassword":true,"googleLinked":false,"createdAt":"..."},"csrfToken":"kq3...Zw"}
 ```
 
 Save content to a document. The cookie jar authenticates the request, the `X-CSRF-Token` header carries the token from the login response, and `version` is the version last read from `GET /api/documents/:id`.

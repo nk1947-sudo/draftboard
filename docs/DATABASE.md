@@ -42,6 +42,7 @@ erDiagram
         TEXT created_at
         TEXT email_verified_at
         TEXT password_changed_at
+        TEXT google_sub UK
     }
     documents {
         TEXT id PK
@@ -116,6 +117,13 @@ erDiagram
         INTEGER invited_by FK
         TEXT created_at
     }
+    oauth_states {
+        TEXT state_hash PK
+        TEXT code_verifier
+        TEXT nonce
+        TEXT return_to
+        TEXT expires_at
+    }
     schema_migrations {
         INTEGER id PK
         TEXT name
@@ -123,7 +131,7 @@ erDiagram
     }
 ```
 
-`rate_limits` and `schema_migrations` have no relationships.
+`rate_limits`, `oauth_states` and `schema_migrations` have no relationships.
 
 ## Tables
 
@@ -134,10 +142,11 @@ erDiagram
 | `id` | INTEGER PRIMARY KEY | User id |
 | `email` | TEXT NOT NULL UNIQUE | Login identifier, stored trimmed and lowercased |
 | `name` | TEXT NOT NULL | Display name |
-| `pw_hash` | TEXT NOT NULL | Password hash, format `scrypt$N$r$p$salt$hash` (see `docs/SECURITY.md`) |
+| `pw_hash` | TEXT NOT NULL | Password hash, format `scrypt$N$r$p$salt$hash` (see `docs/SECURITY.md`). Accounts without a password (created through Google, or taken over by Google sign-in) hold the marker `!` (`NO_PASSWORD` in `src/services/auth.js`), which no password verifies against. |
 | `created_at` | TEXT, nullable | Registration time. Null only for rows created before migration 2. |
-| `email_verified_at` | TEXT, nullable | Set once when a verification link is used |
-| `password_changed_at` | TEXT, nullable | Set on registration, password change and password reset |
+| `email_verified_at` | TEXT, nullable | Set once when a verification link is used, when an account is created through Google, or when Google sign-in takes over an unverified account |
+| `password_changed_at` | TEXT, nullable | Set on registration (including through Google), password change, password reset, and when Google sign-in takes over an unverified account |
+| `google_sub` | TEXT, nullable | Google account id (the `sub` claim of the identity token). Null for accounts that have never signed in with Google. Unique among non-null values (index `users_google_sub`). Added by migration 6. |
 
 ### documents
 
@@ -251,11 +260,25 @@ Single-use tokens sent by email.
 
 At most one live token exists per user and purpose: issuing a new one deletes the previous one in the same batch.
 
+### oauth_states
+
+One row per "Continue with Google" sign-in that has been started and not yet completed. Written by `start` and consumed by `finish` in `src/services/google.js`.
+
+| Column | Type | Purpose |
+| --- | --- | --- |
+| `state_hash` | TEXT PRIMARY KEY | SHA-256 hex of the `state` value sent to Google. The state itself is never stored. |
+| `code_verifier` | TEXT NOT NULL | PKCE code verifier, stored as is because it is sent to Google's token endpoint |
+| `nonce` | TEXT NOT NULL | Expected `nonce` claim of the identity token, stored as is |
+| `return_to` | TEXT, nullable | In-app route to open after sign-in, already passed through `safeReturnTo` |
+| `expires_at` | TEXT NOT NULL | 10 minutes after the sign-in was started |
+
+A row is used once: `finish` removes it with `DELETE ... WHERE state_hash = ? AND expires_at > ? RETURNING ...`, so of two callbacks with the same state only one gets the row back. Rows of sign-ins that were never completed are removed by `purgeExpired` once expired.
+
 ### rate_limits
 
 | Column | Type | Purpose |
 | --- | --- | --- |
-| `key` | TEXT PRIMARY KEY | One of `login:ip:<ip>`, `login:email:<email>`, `register:ip:<ip>`, `reset:ip:<ip>`, `reset:email:<email>`, `share:user:<id>`, `verify:user:<id>`, `pwcheck:user:<id>` |
+| `key` | TEXT PRIMARY KEY | One of `login:ip:<ip>`, `login:email:<email>`, `register:ip:<ip>`, `reset:ip:<ip>`, `reset:email:<email>`, `share:user:<id>`, `verify:user:<id>`, `pwcheck:user:<id>`, `google:ip:<ip>` |
 | `count` | INTEGER NOT NULL | Hits in the current window |
 | `window_start` | INTEGER NOT NULL | Start of the current window, Unix seconds |
 
@@ -273,7 +296,8 @@ Primary keys and UNIQUE constraints create implicit indexes. They are listed wit
 
 | Index | Columns | Queries it serves |
 | --- | --- | --- |
-| users (unique) | `email` | `findUserByEmail` in both services: login, registration, reset request, sharing |
+| users (unique) | `email` | `findUserByEmail` in both services: login, registration, reset request, sharing, and Google sign-in when the Google account id is not linked yet |
+| `users_google_sub` | `google_sub`, unique, partial: `WHERE google_sub IS NOT NULL` | `signInWithGoogle`: lookup by Google account id. The uniqueness stops one Google account from being linked to two users. Rows without a Google account are not in the index. Added by migration 6. |
 | documents (pk) | `id` | `getAccess`, every single-document read and write |
 | `documents_owner` | `owner_id, deleted_at, updated_at` | In `list`: the owned half of the reachable-id subquery (`SELECT id FROM documents WHERE owner_id = :me`), and the outer scan of the `owned` and `trash` views. Also `SELECT id FROM documents WHERE owner_id = ?` in account deletion. |
 | `documents_trashed` | `deleted_at`, partial: `WHERE deleted_at IS NOT NULL` | `purgeExpired`: finding trashed documents older than the retention cutoff. It holds entries for trashed documents only, so it cannot be chosen for the `deleted_at IS NULL` filter of the list query. It replaced the full index `documents_deleted` in migration 5. |
@@ -285,6 +309,7 @@ Primary keys and UNIQUE constraints create implicit indexes. They are listed wit
 | `sessions_expires` | `expires_at` | `purgeExpired` |
 | auth_tokens (pk) | `token_hash` | `consumeToken` |
 | `auth_tokens_user` | `user_id, purpose` | `issueToken` (delete the previous token of the same purpose), token deletes on password change and account deletion |
+| oauth_states (pk) | `state_hash` | The single-use `DELETE ... RETURNING` in `finish` (`src/services/google.js`) |
 | rate_limits (pk) | `key` | The limiter upsert and reset |
 | document_user_state (pk) | `user_id, doc_id` | Star and last-opened upserts, the `LEFT JOIN` in `getAccess` and `list` |
 | `document_versions_doc` | `doc_id, id` | Latest checkpoint lookup in `checkpoint` (`ORDER BY id DESC LIMIT 1`), `listVersions`, and the retention delete that keeps the newest N |
@@ -304,7 +329,7 @@ d.id IN (SELECT id FROM documents WHERE owner_id = :me
 
 and then adds `d.deleted_at IS NULL` (or the trash condition) and the view filter. The subquery is always evaluated with two index lookups: `documents_owner` and `shares_user`.
 
-The outer `documents d` table is then reached through its primary key, one lookup per reachable id. `EXPLAIN QUERY PLAN` for the `all` view at schema version 5 (local SQLite driver, no `ANALYZE`):
+The outer `documents d` table is then reached through its primary key, one lookup per reachable id. `EXPLAIN QUERY PLAN` for the `all` view, measured at schema version 5 (local SQLite driver, no `ANALYZE`). It has not been measured again at version 6; migration 6 adds no index on `documents`, `shares` or `document_user_state`, only the partial `users_google_sub` index on `users`:
 
 ```
 SEARCH d USING INDEX sqlite_autoindex_documents_1 (id=?)
@@ -325,7 +350,7 @@ This plan does not depend on planner statistics; the application never runs `ANA
 - Search (`title LIKE '%q%' OR content_text LIKE '%q%'`) is a text scan of each document that passes the list filter.
 - Sorting the list (by update time, title, creation time or last-opened time) sorts the caller's result set in memory.
 - `DELETE FROM document_user_state WHERE doc_id IN (...)` (document deletion) cannot use the primary key, which leads with `user_id`.
-- `purgeExpired` deletes from `auth_tokens` by `expires_at` and from `rate_limits` by `window_start` with a table scan. Both tables stay small.
+- `purgeExpired` deletes from `auth_tokens` and `oauth_states` by `expires_at` and from `rate_limits` by `window_start` with a table scan. These tables stay small.
 
 ## Demo data
 
@@ -342,14 +367,14 @@ Users are referenced by email in subqueries, never by a fixed id, so seeding a d
 
 `migrate()` in `src/db/migrations.js` runs every time the database is opened (`openDb`).
 
-- **Versioned.** `migrations` is an ordered array of `{ id, name, statements, after? }`. Ids are sequential integers starting at 1. The current schema version is 5.
+- **Versioned.** `migrations` is an ordered array of `{ id, name, statements, after? }`. Ids are sequential integers starting at 1. The current schema version is 6.
 - **Forward-only.** There are no down migrations. A shipped migration is never edited; a change is a new migration.
 - **Atomic.** Each pending migration runs as one `db.batch(..., 'write')` containing its statements plus the `INSERT INTO schema_migrations` row. Either all of it is applied and recorded, or none of it.
 - **`schema_migrations`.** Created with `CREATE TABLE IF NOT EXISTS` before anything else. A migration whose id is in the table is skipped.
 - **`after` hook.** An optional async function that runs after the batch has committed. It exists for backfills that need application code. Migration 3 uses it to fill `content_text` from `content` with `htmlToText`. Hooks must be idempotent, because more than one instance can run the same hook (see the next point). Migration 3's hook only touches rows whose `content_text` is still empty.
 - **Concurrent cold starts.** Two instances can start at the same time and both see a migration as pending. One batch commits. The other fails (for example because a table already exists); the loser then re-reads `schema_migrations`, finds the migration recorded, and carries on. Both the winner and the loser then run the `after` hook. Any failure where the migration is not recorded afterwards is thrown as `Migration <id> (<name>) failed: ...` and stops startup.
 - **Limitation: the hook is not atomic with the migration.** The hook runs outside the batch. If every instance that saw the migration as pending stops between the commit and the end of the hook, the migration is recorded as applied and later starts skip it, hook included. The backfill then has to be completed by hand or by a follow-up migration.
-- **Adoption of older databases.** Migration 1 uses `CREATE TABLE IF NOT EXISTS`, so a database created before migrations existed is adopted and then upgraded by migrations 2 to 5. Later migrations add columns with `ALTER TABLE ... ADD COLUMN`.
+- **Adoption of older databases.** Migration 1 uses `CREATE TABLE IF NOT EXISTS`, so a database created before migrations existed is adopted and then upgraded by migrations 2 to 6. Later migrations add columns with `ALTER TABLE ... ADD COLUMN`.
 
 | Id | Name | What it does |
 | --- | --- | --- |
@@ -358,6 +383,7 @@ Users are referenced by email in subqueries, never by a fixed id, so seeding a d
 | 3 | `document_management` | Adds `deleted_at`, `updated_by`, `content_text` to `documents`; creates `document_user_state`, `documents_owner`, `documents_deleted`; `after` hook backfills `content_text` |
 | 4 | `collaboration_versions_activity_invitations` | Creates `document_versions`, `activity`, `invitations` and their indexes |
 | 5 | `trash_index_partial` | Drops `documents_deleted`, creates the partial index `documents_trashed` on `deleted_at` for trashed rows only |
+| 6 | `google_sign_in` | Adds `google_sub` to `users`; creates the partial unique index `users_google_sub` on `google_sub` (`WHERE google_sub IS NOT NULL`); creates `oauth_states` |
 
 `GET /api/ready` compares `MAX(id)` in `schema_migrations` with the last id in the array and returns 503 `schema_out_of_date` if they differ.
 
@@ -383,7 +409,8 @@ Batches in use:
 | --- | --- |
 | Migration | Schema statements plus the `schema_migrations` row |
 | Issue token | Delete the previous token of that purpose, insert the new one |
-| Accept invitations (in `verifyEmail`, and in `register` when verification is not required) | Convert invitations to shares, delete the invitations |
+| Accept invitations (in `verifyEmail`, in `signInWithGoogle` on every Google sign-in, and in `register` when verification is not required) | Convert invitations to shares, delete the invitations |
+| Google sign-in takes over an unverified account | Set `google_sub`, `email_verified_at`, `pw_hash` (to the `NO_PASSWORD` marker) and `password_changed_at`; delete all of the user's sessions; delete all of the user's tokens |
 | Change password | Update hash, delete other sessions, delete tokens |
 | Reset password | Update hash, delete all sessions |
 | Delete account | Delete owned documents and their dependents, the user's shares, state, invitations, tokens, sessions; null out attribution; delete the user |
@@ -392,7 +419,7 @@ Batches in use:
 | Transfer ownership | Change owner, remove the new owner's share, add an editor share for the previous owner |
 | Document list | Page query and count query (a `read` batch, so both see the same snapshot) |
 
-Operations that are several separate statements and are not atomic as a whole: creating a document (insert, checkpoint, activity row), saving (update, checkpoint, activity row), sharing (share or invitation row, activity row, email), trash and restore (update, activity row), registration (user insert, the invitation batch when it applies, verification token, session insert), and email verification (token consumed, user updated, invitation batch). A failure between steps can leave a document without its checkpoint or activity entry. It cannot violate a constraint or grant access.
+Operations that are several separate statements and are not atomic as a whole: creating a document (insert, checkpoint, activity row), saving (update, checkpoint, activity row), sharing (share or invitation row, activity row, email), trash and restore (update, activity row), registration (user insert, the invitation batch when it applies, verification token, session insert), email verification (token consumed, user updated, invitation batch), and Google sign-in (state row consumed, user inserted or linked, invitation batch, session insert). A failure between steps can leave a document without its checkpoint or activity entry. It cannot violate a constraint or grant access.
 
 ## Foreign keys
 
@@ -428,6 +455,8 @@ Because the tables from the first release have no cascade, deletes are done expl
 | A reset or verification token used twice at once | One statement: `UPDATE auth_tokens SET used_at = :now WHERE token_hash = ... AND purpose = ... AND used_at IS NULL AND expires_at > :now RETURNING user_id`. Only one caller gets a row back. | `consumeToken` in `src/services/auth.js` |
 | Rate-limit counters under parallel requests | One upsert: `INSERT ... ON CONFLICT (key) DO UPDATE` that either starts a new window or increments, and returns the new count with `RETURNING`. There is no read-then-write. | `hit` in `src/services/rateLimiter.js` |
 | Two registrations for one email | The `UNIQUE` constraint on `users.email`. The losing insert is caught and reported as `409 email_taken`. | `register` in `src/services/auth.js` |
+| One Google sign-in completed twice (replayed or doubled callback) | One statement: `DELETE FROM oauth_states WHERE state_hash = ? AND expires_at > ? RETURNING ...`. Only one caller gets the row back; the other is refused. | `finish` in `src/services/google.js` |
+| Two first-time Google sign-ins for the same Google account or email at once | The unique index `users_google_sub` and the `UNIQUE` constraint on `users.email`. The losing insert fails; `signInWithGoogle` does not catch it, so that callback redirects to `/#/login?error=google`. | `signInWithGoogle` in `src/services/auth.js` |
 | Two ownership transfers at once | The first statement is `UPDATE documents SET owner_id = ? WHERE id = ? AND owner_id = <caller>`. The follow-up statements are conditional on it. If it changed no row the caller gets `409 conflict`. | `transferOwnership` in `src/services/documents.js` |
 | Two instances migrating or seeding at once | Atomic batch plus re-check for migrations, `INSERT OR IGNORE` for seed rows | `src/db/migrations.js`, `src/db/seed.js` |
 
@@ -447,6 +476,7 @@ Numbers are from `src/config.js` and the constants at the top of `src/services/a
 | Password reset tokens | Valid 1 hour, single use | `RESET_TTL_MS` |
 | Email verification tokens | Valid 24 hours, single use | `VERIFY_TTL_MS` |
 | `auth_tokens` rows | Deleted by `purgeExpired` once `expires_at` has passed. A used token stays, marked with `used_at`, until its expiry passes. | `purgeExpired` |
+| `oauth_states` rows | Valid 10 minutes. Deleted when the callback uses them, or by `purgeExpired` once `expires_at` has passed. | `STATE_TTL_MS` in `src/services/google.js`, `purgeExpired` |
 | `rate_limits` rows | Deleted by `purgeExpired` when `window_start` is more than 24 hours old | `purgeExpired` |
 | Trash | Documents with `deleted_at` older than `trashRetentionDays` = 30 days are deleted permanently with their shares, invitations, state, versions and activity | `purgeExpired` |
 | Version history | At most `maxVersions` = 50 checkpoints per document. The oldest are deleted in the same batch that inserts a new one. Saves by the same user within `versionWindowMs` = 5 minutes update the latest unlabelled checkpoint instead of adding a row. | `checkpoint` in `src/services/documents.js` |
@@ -458,7 +488,7 @@ Numbers are from `src/config.js` and the constants at the top of `src/services/a
 - In a long-running `node server.js` process, again every six hours (`setInterval` in `server.js`). A failed run is logged as `housekeeping_failed` and retried at the next interval.
 - On the serverless deployment (`api/index.js`) there is no timer. It runs at each cold start only, so how often depends on traffic and the platform.
 
-Expired sessions and tokens are rejected by their queries whether or not they have been purged yet. Trash can outlive the 30 days by up to the time until the next run.
+Expired sessions, tokens and OAuth states are rejected by their queries whether or not they have been purged yet. Trash can outlive the 30 days by up to the time until the next run.
 
 Other size limits that bound row size: stored document HTML is at most 500,000 characters (`maxContentChars`, applied after sanitising; raw input over four times that is rejected before sanitising), titles 200 characters, `sessions.user_agent` 300 characters.
 

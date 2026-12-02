@@ -23,7 +23,7 @@ A legacy format from the first release (`<salt>:<hex hash>`, scrypt with Node's 
 
 Why scrypt and not Argon2id: scrypt is built into Node, so there is no native module to compile on the serverless host, and N = 2^15, r = 8, p = 3 is one of the parameter sets listed in the OWASP Password Storage Cheat Sheet. Argon2id would need a third-party native or WASM dependency.
 
-Passwords are verified again, in addition to the session, before a password change and before account deletion. These in-session checks are rate limited per user (`passwordCheckPerUser`, see Rate limiting).
+Passwords are verified again, in addition to the session, before a password change and before account deletion. These in-session checks are rate limited per user (`passwordCheckPerUser`, see Rate limiting). An account without a password (see "Google sign-in and account linking") confirms deletion by typing its email address instead, under the same limit.
 
 ## Sessions
 
@@ -45,15 +45,16 @@ Revocation paths, all of which delete rows from `sessions` so the cookie stops w
 | Password change | All except the current one. Outstanding reset and verification tokens are deleted too. | `changePassword` |
 | Password reset | All of the user's sessions | `confirmPasswordReset` |
 | Account deletion | All of the user's sessions | `deleteAccount` |
-| Sign-in while already signed in | The session the request arrived with, once the new credentials have been accepted. A failed attempt leaves it in place. | `src/http/routes/auth.js` |
+| Google sign-in takes over an unverified account | All of that account's sessions. Its reset and verification tokens are deleted too. | `signInWithGoogle` |
+| Sign-in while already signed in (password or Google) | The session the request arrived with, once the new credentials have been accepted. A failed attempt leaves it in place. | `src/http/routes/auth.js` |
 
 ## Session fixation
 
-A session token is only ever created by the server, at registration and at login. `resolveSession` looks a cookie value up by its hash, so a value chosen by an attacker and planted in the victim's browser matches no row and has no effect. Every successful login issues a new random token and sets it as the cookie; `src/http/routes/auth.js` then deletes the session the request arrived with, so a session that existed before authentication is never carried across it.
+A session token is only ever created by the server, at registration, at login and at the end of a successful Google sign-in. `resolveSession` looks a cookie value up by its hash, so a value chosen by an attacker and planted in the victim's browser matches no row and has no effect. Every successful login, password or Google, issues a new random token and sets it as the cookie; `src/http/routes/auth.js` then deletes the session the request arrived with, so a session that existed before authentication is never carried across it.
 
 ## CSRF
 
-Implemented in `csrfProtection` in `src/http/middleware.js`, mounted in `src/app.js` for the whole API. It applies to every request whose method is not `GET`, `HEAD` or `OPTIONS`. The only state a `GET` request changes is bookkeeping: `last_opened_at` when a document is fetched, and the session's `last_seen_at`.
+Implemented in `csrfProtection` in `src/http/middleware.js`, mounted in `src/app.js` for the whole API. It applies to every request whose method is not `GET`, `HEAD` or `OPTIONS`. Most state a `GET` request changes is bookkeeping: `last_opened_at` when a document is fetched, and the session's `last_seen_at`. The exceptions are the two Google sign-in endpoints, which must be `GET` because they are browser navigations: `GET /api/auth/google/start` stores a pending sign-in and sets the state cookie, and `GET /api/auth/google/callback` creates a session. They are not covered by `csrfProtection`; their protection against login CSRF is the state cookie described under "Google sign-in and account linking".
 
 | Layer | Check | Failure |
 | --- | --- | --- |
@@ -161,7 +162,7 @@ Drafts are not removed when a session ends without an explicit sign-out (expiry 
 
 ## Rate limiting and brute-force protection
 
-Implemented in `src/services/rateLimiter.js`, rules in `src/config.js`, applied in `src/services/auth.js` and `src/services/documents.js`.
+Implemented in `src/services/rateLimiter.js`, rules in `src/config.js`, applied in `src/services/auth.js`, `src/services/documents.js` and `src/services/google.js`.
 
 | Rule | Limit | Window | Key | Protects |
 | --- | --- | --- | --- | --- |
@@ -173,6 +174,7 @@ Implemented in `src/services/rateLimiter.js`, rules in `src/config.js`, applied 
 | `sharePerUser` | 60 share calls | 60 minutes | signed-in user | Use of sharing to send mail to arbitrary addresses or to probe for accounts |
 | `verificationPerUser` | 5 requests | 60 minutes | signed-in user | Repeated verification mail |
 | `passwordCheckPerUser` | 10 checks | 15 minutes | signed-in user | Guessing the password through change-password or delete-account from a hijacked session |
+| `googlePerIp` | 30 starts | 15 minutes | client IP | Filling `oauth_states` by starting Google sign-ins in bulk |
 
 - Fixed windows. Exceeding a limit returns `429 rate_limited` with `Retry-After`, except `resetPerEmail`, which silently stops sending email so the response does not change.
 - The per-email login counter is reset by a successful login. It is checked before the password is verified, so once an email is locked, the correct password is refused too until the window ends. This is intended; the cost is that a third party can lock a known email out (see Known gaps).
@@ -187,6 +189,8 @@ Implemented in `src/services/rateLimiter.js`, rules in `src/config.js`, applied 
 | --- | --- | --- |
 | Login | Same status (`401`), code and message for an unknown email and a wrong password. When the email is unknown the password is still verified against a dummy hash, so the response takes about as long. Failed logins are logged with the user id or null, not the email. | Does not reveal accounts |
 | Password reset request | Always `202 { ok: true }`. No email is sent for an unknown address. A mail provider failure is caught inside the mailer, so it cannot turn into an error for existing accounts only. | Does not reveal accounts in the response body or status. The request does more work for an existing account (token write, mail call), so response time can differ. Listed under Known gaps. |
+| Login, account without a password | Same `401` and message as a wrong password. The password is checked against the dummy hash, exactly as for an unknown email (`login` in `src/services/auth.js`). | Neither the response nor its timing shows that an email belongs to an account without a password. |
+| Google sign-in | Every failure, including `google_account_mismatch`, redirects to the same `/#/login?error=google` | Does not reveal which check failed |
 | Registration | `409 email_taken` for an existing email | Reveals accounts. Accepted tradeoff: a clear message for a person who already registered, bounded by `registerPerIp` (10 per hour per IP). |
 | Sharing | The owner of a document sees `type: "collaborator"` with the name for an existing account (with mail delivery configured: an existing account with a verified email), or `type: "invitation"` otherwise | Reveals accounts to any signed-in user, bounded by `sharePerUser` (60 per hour per user). Listed under Known gaps. |
 
@@ -236,8 +240,8 @@ There is none. The application sets no `Access-Control-*` headers and has no COR
 ## Secrets management
 
 - The repository contains no secrets. `.env` and the `data/` directory are git-ignored.
-- All configuration is read from environment variables, validated once at startup by `src/config.js`. A remote `TURSO_DATABASE_URL` without `TURSO_AUTH_TOKEN`, or `RESEND_API_KEY` without `MAIL_FROM`, stops startup with a clear error.
-- The only secrets are `TURSO_AUTH_TOKEN` (database) and `RESEND_API_KEY` (email). They are set as environment variables on the host and are never logged or returned by the API.
+- All configuration is read from environment variables, validated once at startup by `src/config.js`. A remote `TURSO_DATABASE_URL` without `TURSO_AUTH_TOKEN`, `RESEND_API_KEY` without `MAIL_FROM`, only one of `SMTP_USER` and `SMTP_PASS`, or only one of `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` stops startup with a clear error.
+- The secrets are `TURSO_AUTH_TOKEN` (database), `SMTP_PASS` and `RESEND_API_KEY` (email), and `GOOGLE_CLIENT_SECRET` (Google sign-in). They are set as environment variables on the host and are never logged or returned by the API. `GOOGLE_CLIENT_ID` is not secret: it appears in the redirect to Google.
 - There is no `SESSION_SECRET` any more. Session cookies are opaque random tokens looked up by hash, so nothing is signed and there is no signing key to protect or rotate. `src/config.js` does not read that variable.
 - The demo password in `src/db/seed.js` is public on purpose (see Known gaps).
 
@@ -247,12 +251,13 @@ Implemented in `src/logger.js` and `requestContext` in `src/http/middleware.js`.
 
 - Logs are one JSON object per line. Each request gets an id (`X-Request-Id`), which is also returned in error responses.
 - The access log line contains: method, route pattern (for example `/api/documents/:id`, not the concrete URL), status, duration and user id. Request bodies, query strings, cookies and headers are not logged. A request that matches no route is logged with its path, with UUIDs replaced by `:id`.
-- Service events (`login_failed`, `login_succeeded`, `user_registered`, `password_changed`, `password_reset_requested`, `password_reset_completed`, `account_deleted`, `document_deleted`) log a user id only. Emails, passwords, tokens and document content are not passed to the logger.
+- Service events (`login_failed`, `login_succeeded`, `user_registered`, `password_changed`, `password_reset_requested`, `password_reset_completed`, `account_deleted`, `document_deleted`, `unverified_account_claimed_by_google`) log a user id only. `login_succeeded` and `user_registered` add `method: "google"` for Google sign-ins. Emails, passwords, tokens and document content are not passed to the logger.
+- Google sign-in failures are logged as `google_sign_in_failed` (error code and message), `google_token_request_failed` (network error message), `google_token_rejected` (HTTP status and Google's `error` field) and `google_token_invalid` (which claim check failed). The authorization code, state, nonce, identity token and Google's response body are not logged.
 - Unhandled errors are logged with name, message and stack, on the server only.
 
 - The mailer (`src/services/mailer.js`) logs only the kind of message (`email_verify`, `password_reset`, `invitation`, `share_notice`) on `mail_sent`, `mail_send_failed` and `mail_not_configured`, plus the HTTP status or error message on failure. It does not log the recipient, subject or body.
 
-One exception to "no content in logs": in development only, with no `RESEND_API_KEY`, the mailer logs the full message including recipient and single-use link (`mail_dev_preview`), so links can be followed locally. This branch is not reachable in production.
+One exception to "no content in logs": in development only, with neither SMTP nor `RESEND_API_KEY` configured, the mailer logs the full message including recipient and single-use link (`mail_dev_preview`), so links can be followed locally. This branch is not reachable in production.
 
 ## Error hygiene
 
@@ -277,29 +282,85 @@ Token handling is in `src/services/auth.js` (`issueToken`, `consumeToken`), tran
 
 Transports:
 
+The first matching row is used:
+
 | Condition | Behaviour |
 | --- | --- |
+| `SMTP_USER` and `SMTP_PASS` set | Sends over SMTP with nodemailer. `SMTP_HOST` defaults to `smtp.gmail.com` and `SMTP_PORT` to `465`. On port 465 the connection uses implicit TLS (`secure: true`). Connection, greeting and socket timeouts are 10 seconds each. The sender is `MAIL_FROM`, or `SMTP_USER` when `MAIL_FROM` is not set. With Gmail, `SMTP_PASS` is a Google app password. |
 | `RESEND_API_KEY` and `MAIL_FROM` set | Sends through the Resend HTTP API (`POST https://api.resend.com/emails`) with an 8 second timeout |
-| Production without them | Sends nothing and logs `mail_not_configured` |
-| Development without them | Logs the message |
+| Production without either | Sends nothing and logs `mail_not_configured` |
+| Development without either | Logs the message |
 | Tests | In-memory outbox (`createMemoryMailer`) |
 
-`send()` never throws. A non-2xx response, a network error and a timeout are all caught and logged as `mail_send_failed`, and the request that triggered the mail continues. A mail outage therefore does not fail registration, sharing or a reset request. The cost is that the caller is not told the mail was not delivered.
+On any port other than 465 the connection starts in plain text and must upgrade with STARTTLS: the code sets nodemailer's `requireTLS` option, so the message and the credentials are never sent without TLS.
 
-Delivery through Resend is implemented but has not been verified: no API key was available, so that code path has never been run against the real service. The reset and verification flows are covered by tests using the in-memory mailer, and the failure handling by a test that stubs `fetch`.
+`send()` never throws, whichever transport is used. An SMTP error, a non-2xx response from Resend, a network error and a timeout are all caught and logged as `mail_send_failed` with only the message `kind` and the error message, and the request that triggered the mail continues. A mail outage therefore does not fail registration, sharing or a reset request. The cost is that the caller is not told the mail was not delivered.
+
+Neither real transport has been verified from the development machine. Delivery through Gmail SMTP has not been exercised; it is to be checked by the owner on the live deployment. Delivery through Resend has never been run against the real service, because no API key was available. The reset and verification flows are covered by tests using the in-memory mailer. Failure handling is covered by a test that stubs `fetch` for Resend and by a test that points the SMTP transport at a closed local port (`test/integration/google.test.js`).
 
 ### Invitations and email verification
 
-Access is granted to an email address, so it is only as good as the proof that the account holder controls that address. The behaviour depends on `invitesRequireVerifiedEmail` in `src/config.js`, which is true exactly when `RESEND_API_KEY` is set:
+Access is granted to an email address, so it is only as good as the proof that the account holder controls that address. The behaviour depends on `invitesRequireVerifiedEmail` in `src/config.js`, which is true exactly when SMTP (`SMTP_USER` and `SMTP_PASS`) or `RESEND_API_KEY` is set:
 
 | `invitesRequireVerifiedEmail` | Sharing with an address | Invitations become shares | Consequence |
 | --- | --- | --- | --- |
 | true (mail delivery configured) | A direct share only if the address has an account with a verified email. An address with no account, or with an unverified account, gets a pending invitation (`share` in `src/services/documents.js`). | In `verifyEmail`, after the address has been confirmed with the emailed link | Registering someone else's address, before or after a document is shared with it, gives nothing until the link sent to that address is opened |
 | false (no mail delivery) | A direct share for any existing account. An address with no account gets a pending invitation. | In `register`, immediately | Whoever registers an address first gets the access granted to it, without proving control of it. This is the documented risk of running without email: nobody could confirm an address, so the alternative would be invitations that never work. |
 
-Conversion uses `acceptInvitations` in `src/services/auth.js` in both modes.
+Conversion uses `acceptInvitations` in `src/services/auth.js` in both modes. A Google sign-in also runs it, in both modes, because Google has confirmed the address (see the next section).
 
-The setting follows the presence of the API key, not proof that mail is delivered. If the key or sender is wrong, verification mail never arrives, invitations never convert, and the only signal is `mail_send_failed` in the log (see Known gaps).
+The setting follows the presence of mail credentials, not proof that mail is delivered. If the credentials or sender are wrong, verification mail never arrives, invitations never convert, and the only signal is `mail_send_failed` in the log (see Known gaps).
+
+## Google sign-in and account linking
+
+"Continue with Google" is implemented in `src/services/google.js` (the OpenID Connect flow), `src/http/routes/auth.js` (the two endpoints and the state cookie) and `signInWithGoogle` in `src/services/auth.js` (account matching). It is the OpenID Connect authorization code flow with PKCE, run entirely on the server.
+
+### Configuration
+
+Enabled only when both `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set; setting only one stops startup (`src/config.js`). When it is off, `GET /api/session` returns `googleEnabled: false` and the two routes are not registered, so they return `404`. The redirect URI sent to Google is `<APP_URL>/api/auth/google/callback`, or the request's own origin when `APP_URL` is not set; Google accepts only redirect URIs registered for the client.
+
+### Flow and checks
+
+| Step | Control |
+| --- | --- |
+| Start (`GET /api/auth/google/start`) | Limited by `googlePerIp`. Generates `state`, `nonce` and a PKCE `code_verifier`, each 32 random bytes (`randomToken`). Stores the SHA-256 of `state`, the verifier, the nonce and the sanitised `returnTo` in `oauth_states` with a 10 minute expiry. Sends `code_challenge` = base64url(SHA-256(verifier)) with `code_challenge_method=S256`. |
+| State cookie | `state` is also set as an `HttpOnly`, `SameSite=Lax` cookie (`draftboard_oauth`; `__Host-draftboard_oauth` and `Secure` in production), 10 minutes. `Lax` so the browser sends it on Google's top-level redirect back. |
+| Callback: state | The `state` query parameter must equal the state cookie (constant-time `safeEqual`), so a callback URL from a sign-in started in another browser is refused (login CSRF). The row is then claimed with `DELETE FROM oauth_states WHERE state_hash = ? AND expires_at > ? RETURNING ...`: unknown, expired or already used states are refused, and a state works once. The cookie is cleared on every callback. |
+| Callback: code exchange | `POST https://oauth2.googleapis.com/token` with the code, client id and secret, redirect URI and the stored `code_verifier`, with an 8 second timeout. An intercepted authorization code cannot be redeemed without the verifier, which never leaves the server. |
+| Callback: identity token | Claims checked: `iss` is `https://accounts.google.com` or `accounts.google.com`; `aud` equals `GOOGLE_CLIENT_ID`; `exp` is in the future; `nonce` equals the stored nonce (constant time); `email_verified` is exactly `true`; `sub` and `email` are present. Any failure refuses the sign-in. |
+| Signature | Not checked. The identity token is received directly from Google's token endpoint over TLS, in the response to a request the server made itself, which OpenID Connect Core 1.0 section 3.1.3.7 allows in place of signature validation. A token that arrives any other way (a query parameter, a request body) is never accepted. |
+| Google tokens | Google's access token is not used or stored. Only `sub`, the lowercased `email` and `name` are passed on. |
+| Redirect after sign-in | `returnTo` is matched against an allowlist of in-app routes (`safeReturnTo`: `#/d/<id>`, `#/docs`, `#/docs/<view>`, `#/settings`). Anything else becomes `#/docs`, and the redirect is always to `/<returnTo>` on this site, so the flow cannot be used as an open redirect. |
+| Failure | Every failure redirects to `/#/login?error=google` with no detail; the reason is logged. Pressing Cancel at Google (`error=access_denied`) redirects to `/#/login`. |
+| Session | A new session is created exactly as for a password login (same cookie, same lifetime), and a session the request arrived with is deleted. |
+
+### Account matching
+
+`signInWithGoogle` looks the user up by Google account id (`users.google_sub`) first, then by email:
+
+| Situation | Result |
+| --- | --- |
+| Google account id already linked | Sign in to that account |
+| Email belongs to an account with a verified email and no Google account | The Google account is linked. The account keeps its password, and both sign-in methods work. |
+| Email belongs to an account whose email was never verified | Taken over by the Google user: `pw_hash` is replaced by the `NO_PASSWORD` marker, the email is marked verified, every session and every reset or verification token of the account is deleted, and the event is logged as `unverified_account_claimed_by_google` |
+| Email belongs to an account linked to a different Google account | Refused with `google_account_mismatch` (shown to the user only as the generic Google error) |
+| No account with this email | A new account is created with a verified email, the `NO_PASSWORD` marker and the Google display name |
+
+The takeover rule exists to stop pre-account hijacking: someone who registers a victim's address with a password, before the victim ever signs in, would otherwise keep a working password on an account that the victim then uses through Google. Nobody had proved control of the address, and Google now has, so the unproven password is removed and every existing session is ended.
+
+`acceptInvitations` runs on every Google sign-in, in both `invitesRequireVerifiedEmail` modes, because the address is verified by Google.
+
+### Accounts without a password
+
+`NO_PASSWORD` (`!`) is not a valid hash in any supported format, so `verifyPassword` always returns `false` for it and password sign-in fails with the usual `invalid_credentials`. `publicUser` reports `hasPassword: false` and the settings page adapts:
+
+- Change password always fails, because there is no current password to match.
+- Account deletion is confirmed with the account's email address (`confirmEmail`) instead of a password, under `passwordCheckPerUser`. An account that has a password cannot use `confirmEmail` instead.
+- The password reset flow is not blocked for these accounts, so the owner of the mailbox can set a password through a reset link.
+
+### Not verified
+
+The tests replace Google's token endpoint with a fake injected through `createApp({ googleFetch })` (`test/integration/google.test.js`). The real round trip with Google has not been exercised from the development machine; it is to be checked by the owner on the live deployment.
 
 ## Dependency scanning
 
@@ -309,8 +370,16 @@ Dependencies are pinned by `package-lock.json`. Known vulnerabilities are checke
 
 - No multi-factor authentication.
 - Email verification is tracked (`email_verified_at`) but is not required to sign in, create, edit or share. Its one effect is on receiving access granted by email, and only when mail delivery is configured.
-- Without `RESEND_API_KEY`, access granted to an email address goes to whoever registers that address first, whether they register before or after the document is shared.
-- `invitesRequireVerifiedEmail` is switched on by the presence of `RESEND_API_KEY`, not by working delivery. Delivery through Resend has not been verified, and the mailer does not report failures to the caller, so a misconfigured key leaves invitations pending with no visible error.
+- Without SMTP or `RESEND_API_KEY`, access granted to an email address goes to whoever registers that address first, whether they register before or after the document is shared.
+- `invitesRequireVerifiedEmail` is switched on by the presence of SMTP or Resend credentials, not by working delivery. Neither real delivery through Gmail SMTP nor delivery through Resend has been verified, and the mailer does not report failures to the caller, so misconfigured credentials leave invitations pending with no visible error.
+- `SMTP_PASS` is a long-lived credential for the sending mailbox (a Gmail app password by default). Whoever obtains it can send mail as that address. Rotation is a manual operation.
+- The Google sign-in round trip with the real Google service has not been exercised from the development machine.
+- Google sign-in trusts Google's account security. Whoever controls the Google account for an address can sign in to the matching Draftboard account, including one that also has a password, and there is no Draftboard-side second factor.
+- When Google sign-in takes over an unverified account, the account's documents, shares and display name stay as the earlier registrant left them; only the password, sessions and tokens are removed.
+- A sign-in attempt for an account without a password returns faster than for an unknown email, because no scrypt run happens, so response time can reveal that such an account exists.
+- The Google identity token's signature is not verified; this relies on TLS to Google's token endpoint, as described above.
+- `oauth_states` stores the PKCE verifier and nonce unhashed for up to 10 minutes. On their own they cannot complete a sign-in: the state is stored only as a hash, and the callback needs the state itself plus an authorization code from Google.
+- The state cookie stops a victim's browser from completing a sign-in someone else started. It does not protect a callback URL that leaks with its `code` and `state` before the victim's browser uses it: whoever holds that URL can set a matching cookie in their own browser and use it once. The browser follows the redirect at once and the state is single use, so the window is short.
 - Rate limits are per IP and per email on login, registration and reset requests, and per user on sharing, verification mail and in-session password checks. There is no global API limiter; that belongs at the edge or WAF.
 - `sharePerUser` still allows one account to trigger up to 60 invitation or share mails an hour, with the account's chosen name and document title in the text.
 - `style-src 'unsafe-inline'` is still in the CSP because the editor sets inline style attributes.

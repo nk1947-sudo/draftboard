@@ -218,7 +218,10 @@ export function createAuthService({ db, config, mailer, limiter, logger }) {
         'Too many sign-in attempts for this account. Please wait a few minutes and try again.',
       );
       const user = await findUserByEmail(email);
-      const ok = await verifyPassword(password, user ? user.pw_hash : await getDummyHash());
+      // Accounts without a password (Google-only) are checked against the dummy hash too, so the
+      // response time does not reveal which kind of account an email belongs to.
+      const hasPassword = user && user.pw_hash !== NO_PASSWORD;
+      const ok = await verifyPassword(password, hasPassword ? user.pw_hash : await getDummyHash());
       if (!user || !ok) {
         logger.warn('login_failed', { userId: user?.id ?? null });
         fail(401, 'invalid_credentials', 'Wrong email or password');
