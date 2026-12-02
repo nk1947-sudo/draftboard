@@ -613,6 +613,30 @@ dialog.dialog::backdrop {
   font-size: var(--fs-sm);
   flex-wrap: wrap;
 }
+.btn.google {
+  background: #fff;
+  color: #1f1f1f;
+  border-color: var(--line-strong);
+}
+.btn.google:hover {
+  background: #f8f9fa;
+}
+.google-mark {
+  display: inline-flex;
+}
+.divider {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+.divider::before,
+.divider::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
 .demo-box {
   border-top: 1px solid var(--line);
   padding-top: var(--s-4);

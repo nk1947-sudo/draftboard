@@ -19,7 +19,17 @@ export const resetConfirm = z.object({ token, password }).strict();
 export const verifyEmail = z.object({ token }).strict();
 export const updateProfile = z.object({ name }).strict();
 export const changePassword = z.object({ currentPassword: z.string().min(1).max(128), newPassword: password }).strict();
-export const deleteAccount = z.object({ password: z.string().min(1).max(128) }).strict();
+// Password accounts confirm with their password; Google-only accounts confirm by typing their email.
+export const deleteAccount = z
+  .object({ password: z.string().min(1).max(128).optional(), confirmEmail: z.string().max(254).optional() })
+  .strict()
+  .refine((b) => b.password || b.confirmEmail, { message: 'Confirm with your password or your email address' });
+export const googleStart = z.object({ returnTo: z.string().max(200).optional() });
+export const googleCallback = z.object({
+  code: z.string().max(2048).optional(),
+  state: z.string().max(200).optional(),
+  error: z.string().max(200).optional(),
+});
 
 export const createDocument = z.object({ title: title.optional(), content: z.string().optional() }).strict();
 export const updateDocument = z

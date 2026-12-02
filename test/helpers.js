@@ -25,12 +25,12 @@ export function testConfig(overrides = {}) {
  * Starts the real app on a random port against a fresh database. Tests talk to it over HTTP,
  * exactly as a browser would, so routing, validation, sessions and SQL are all exercised.
  */
-export async function startApp(overrides = {}) {
+export async function startApp(overrides = {}, { googleFetch } = {}) {
   const { config, dir } = testConfig(overrides);
   const logger = createLogger('silent');
   const db = await openDb(config, logger);
   const mailer = createMemoryMailer();
-  const server = createApp({ config, db, logger, mailer }).listen(0);
+  const server = createApp({ config, db, logger, mailer, googleFetch }).listen(0);
   await once(server, 'listening');
   const origin = `http://127.0.0.1:${server.address().port}`;
 

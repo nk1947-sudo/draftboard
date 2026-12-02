@@ -13,6 +13,9 @@ let current = null; // the mounted view: { node, title, leave? }
 let returnTo = null; // where to go after signing in (for example a shared document link)
 let routing = Promise.resolve();
 
+/** The in-app route a signed-out visitor was trying to reach, so sign-in can return them there. */
+export const pendingReturnTo = () => returnTo;
+
 export function navigate(hash) {
   if (location.hash === hash) route();
   else location.hash = hash;

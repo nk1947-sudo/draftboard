@@ -50,6 +50,17 @@ test.describe('accounts', () => {
     await expect(page.getByLabel('Document title')).toHaveValue('Welcome to Draftboard');
   });
 
+  test('Continue with Google is offered and keeps the shared-document link', async ({ page }) => {
+    await page.goto('/#/d/welcome');
+    const google = page.getByRole('link', { name: 'Continue with Google' });
+    await expect(google).toBeVisible();
+    await expect(google).toHaveAttribute('href', '/api/auth/google/start?returnTo=%23%2Fd%2Fwelcome');
+    await page.goto('/#/login?error=google');
+    await expect(page.getByRole('alert')).toContainText('Google sign-in did not complete');
+    await page.goto('/#/register');
+    await expect(page.getByRole('link', { name: 'Continue with Google' })).toBeVisible();
+  });
+
   test('settings: rename profile, see this device, change password', async ({ page }) => {
     await page.goto('/#/register');
     await page.getByLabel('Name').fill('Sam Ortiz');

@@ -90,7 +90,12 @@ export function settingsView() {
     },
   });
   const verification = user.emailVerified
-    ? el('p', { class: 'form-ok', text: 'Your email address is confirmed.' })
+    ? el('p', {
+        class: 'form-ok',
+        text: user.googleLinked
+          ? 'Your email address is confirmed. Your Google account is linked for sign-in.'
+          : 'Your email address is confirmed.',
+      })
     : el(
         'div',
         { class: 'row wrap' },
@@ -182,16 +187,29 @@ export function settingsView() {
       danger: true,
     });
     if (!ok) return;
-    const pw = await promptDialog({
-      title: 'Confirm with your password',
-      label: 'Password',
-      type: 'password',
-      confirmLabel: 'Delete my account',
-      maxLength: 128,
-      autocomplete: 'current-password',
+    // Accounts that only sign in with Google have no password, so they confirm by typing their email.
+    const answer = user.hasPassword
+      ? await promptDialog({
+          title: 'Confirm with your password',
+          label: 'Password',
+          type: 'password',
+          confirmLabel: 'Delete my account',
+          maxLength: 128,
+          autocomplete: 'current-password',
+        })
+      : await promptDialog({
+          title: 'Confirm with your email address',
+          label: `Type ${user.email} to confirm`,
+          type: 'email',
+          confirmLabel: 'Delete my account',
+          maxLength: 254,
+          autocomplete: 'off',
+        });
+    if (!answer) return;
+    await api('/account', {
+      method: 'DELETE',
+      body: user.hasPassword ? { password: answer } : { confirmEmail: answer },
     });
-    if (!pw) return;
-    await api('/account', { method: 'DELETE', body: { password: pw } });
     await session.load();
     toast('Your account has been deleted.');
     navigate('#/');
@@ -206,7 +224,20 @@ export function settingsView() {
         'div',
         { class: 'settings' },
         el('section', { class: 'card' }, el('h2', { text: 'Profile' }), profile, verification),
-        el('section', { class: 'card' }, el('h2', { text: 'Password' }), password),
+        el(
+          'section',
+          { class: 'card' },
+          el('h2', { text: 'Password' }),
+          user.hasPassword
+            ? password
+            : el(
+                'p',
+                { class: 'small muted' },
+                'You sign in with Google, so this account has no password. To add one, use ',
+                el('a', { href: '#/forgot', text: 'Forgot password' }),
+                ' with your email address while signed out.',
+              ),
+        ),
         el(
           'section',
           { class: 'card' },

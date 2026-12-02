@@ -10,6 +10,7 @@ import { documentRoutes } from './http/routes/documents.js';
 import { createLogger } from './logger.js';
 import { createAuthService } from './services/auth.js';
 import { createDocumentService } from './services/documents.js';
+import { createGoogleAuth } from './services/google.js';
 import { createMailer } from './services/mailer.js';
 import { createRateLimiter } from './services/rateLimiter.js';
 
@@ -28,16 +29,21 @@ export function createApp({
   db,
   logger = createLogger(config.logLevel),
   mailer = createMailer(config, logger),
+  googleFetch = fetch,
 }) {
   const cookie = sessionCookie(config);
 
   // Services are built once the database is ready and reused for every request.
   const ready = Promise.resolve(db).then((client) => {
     const limiter = createRateLimiter(client);
+    const authService = createAuthService({ db: client, config, mailer, limiter, logger });
     return {
       db: client,
-      auth: createAuthService({ db: client, config, mailer, limiter, logger }),
+      auth: authService,
       docs: createDocumentService({ db: client, config, mailer, limiter, logger }),
+      google: config.google
+        ? createGoogleAuth({ db: client, config, auth: authService, limiter, logger, fetchImpl: googleFetch })
+        : null,
     };
   });
   // A failed connection is reported by /api/ready and by the first request, not as an unhandled rejection.
@@ -54,6 +60,7 @@ export function createApp({
     );
   const auth = lazy('auth');
   const docs = lazy('docs');
+  const google = lazy('google');
 
   const app = express();
   app.disable('x-powered-by');
@@ -125,7 +132,7 @@ export function createApp({
   api.use(cookieParser());
   api.use(loadSession(auth, cookie));
   api.use(csrfProtection);
-  api.use(authRoutes({ auth, config, cookie }));
+  api.use(authRoutes({ auth, google, config, cookie }));
   api.use('/documents', documentRoutes({ docs, config }));
 
   app.use('/api', api);

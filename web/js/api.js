@@ -71,6 +71,7 @@ export const session = {
     const data = await api('/session');
     this.user = data.user;
     this.demo = data.demo;
+    this.googleEnabled = Boolean(data.googleEnabled);
     return data;
   },
 };

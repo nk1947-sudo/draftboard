@@ -38,6 +38,7 @@ export async function purgeExpired(db, config) {
     [
       { sql: 'DELETE FROM sessions WHERE expires_at < ?', args: [now.toISOString()] },
       { sql: 'DELETE FROM auth_tokens WHERE expires_at < ?', args: [now.toISOString()] },
+      { sql: 'DELETE FROM oauth_states WHERE expires_at < ?', args: [now.toISOString()] },
       { sql: 'DELETE FROM rate_limits WHERE window_start < ?', args: [Math.floor(now / 1000) - 86400] },
       ...deleteDocumentStatements(expiredDocs, [trashCutoff]),
     ],

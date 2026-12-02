@@ -1,5 +1,5 @@
 import { api, session } from '../api.js';
-import { navigate } from '../main.js';
+import { navigate, pendingReturnTo } from '../main.js';
 import { button, el, field } from '../ui.js';
 import { brand } from './landing.js';
 
@@ -44,13 +44,37 @@ function card(title, ...children) {
   );
 }
 
+// Google's "G" mark in its brand colours. A static string from this file, so innerHTML is safe.
+const GOOGLE_MARK =
+  '<svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true">' +
+  '<path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.2l7.9 6.2C12.4 13.6 17.7 9.5 24 9.5z"/>' +
+  '<path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z"/>' +
+  '<path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.2C.9 16.5 0 20.1 0 24s.9 7.5 2.6 10.8l7.9-6.2z"/>' +
+  '<path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.2 1.5-5 2.3-8.2 2.3-6.3 0-11.6-4.2-13.5-9.9l-7.9 6.2C6.6 42.6 14.6 48 24 48z"/>' +
+  '</svg>';
+
+/** "Continue with Google", shown only when the server has Google sign-in configured. */
+function googleSignIn() {
+  if (!session.googleEnabled) return null;
+  const returnTo = pendingReturnTo();
+  const href = `/api/auth/google/start${returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ''}`;
+  const mark = el('span', { class: 'google-mark' });
+  mark.innerHTML = GOOGLE_MARK;
+  return el(
+    'div',
+    { class: 'stack' },
+    el('a', { class: 'btn google lg block', href }, mark, el('span', { text: 'Continue with Google' })),
+    el('div', { class: 'divider', attrs: { role: 'presentation' } }, el('span', { text: 'or' })),
+  );
+}
+
 async function afterSignIn() {
   await session.load();
   // Re-run routing on the current page: the router sends signed-in users on to where they were headed.
   navigate(location.hash);
 }
 
-function loginView() {
+function loginView(params) {
   const email = input({ type: 'email', attrs: { autocomplete: 'username' } });
   const password = input({ type: 'password', attrs: { autocomplete: 'current-password' } });
   const signIn = async (e, p) => {
@@ -88,10 +112,19 @@ function loginView() {
         ),
       ),
     );
+  const googleError =
+    params?.get('error') === 'google' &&
+    el('p', {
+      class: 'form-error',
+      attrs: { role: 'alert' },
+      text: 'Google sign-in did not complete. Please try again, or sign in with your email and password.',
+    });
   return {
     title: 'Sign in',
     node: card(
       'Sign in',
+      googleError,
+      googleSignIn(),
       form,
       el(
         'div',
@@ -127,6 +160,7 @@ function registerView() {
     title: 'Create account',
     node: card(
       'Create your account',
+      googleSignIn(),
       form,
       el('div', { class: 'auth-links' }, el('a', { href: '#/login', text: 'Already have an account? Sign in' })),
     ),

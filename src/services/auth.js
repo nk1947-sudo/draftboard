@@ -6,12 +6,17 @@ import { hashToken, randomToken } from '../security/tokens.js';
 
 const RESET_TTL_MS = 60 * 60 * 1000;
 const VERIFY_TTL_MS = 24 * 60 * 60 * 1000;
+// Stored as the password hash of accounts that sign in with Google only. It is not a valid hash
+// in any supported format, so password sign-in always fails for them.
+export const NO_PASSWORD = '!';
 
 export const publicUser = (u) => ({
   id: u.id,
   name: u.name,
   email: u.email,
   emailVerified: Boolean(u.email_verified_at),
+  hasPassword: u.pw_hash !== NO_PASSWORD,
+  googleLinked: Boolean(u.google_sub),
   createdAt: u.created_at,
 });
 
@@ -130,6 +135,53 @@ export function createAuthService({ db, config, mailer, limiter, logger }) {
 
   return {
     resolveSession,
+
+    /**
+     * Signs in (or up) with an identity Google has already verified. Matching order: the Google
+     * account id, then the email address, then a new account. Google proved the address, so
+     * pending invitations for it become access straight away.
+     */
+    async signInWithGoogle({ sub, email, name }, client) {
+      const now = nowIso();
+      let user = (await db.execute({ sql: 'SELECT * FROM users WHERE google_sub = ?', args: [sub] })).rows[0];
+
+      if (!user) {
+        const existing = await findUserByEmail(email);
+        if (existing && existing.google_sub)
+          fail(409, 'google_account_mismatch', 'This email is linked to a different Google account');
+        if (existing && existing.email_verified_at) {
+          await db.execute({ sql: 'UPDATE users SET google_sub = ? WHERE id = ?', args: [sub, existing.id] });
+        } else if (existing) {
+          // Nobody ever proved control of this address, so the account may have been registered by
+          // someone else ahead of its real owner. The Google user takes it over: the unproven
+          // password stops working and every session and pending token is revoked.
+          await db.batch(
+            [
+              {
+                sql: 'UPDATE users SET google_sub = ?, email_verified_at = ?, pw_hash = ?, password_changed_at = ? WHERE id = ?',
+                args: [sub, now, NO_PASSWORD, now, existing.id],
+              },
+              { sql: 'DELETE FROM sessions WHERE user_id = ?', args: [existing.id] },
+              { sql: 'DELETE FROM auth_tokens WHERE user_id = ?', args: [existing.id] },
+            ],
+            'write',
+          );
+          logger.warn('unverified_account_claimed_by_google', { userId: existing.id });
+        } else {
+          await db.execute({
+            sql: `INSERT INTO users (email, name, pw_hash, created_at, email_verified_at, password_changed_at, google_sub)
+                  VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            args: [email, (name || email.split('@')[0]).trim().slice(0, 80), NO_PASSWORD, now, now, now, sub],
+          });
+          logger.info('user_registered', { method: 'google' });
+        }
+        user = (await db.execute({ sql: 'SELECT * FROM users WHERE google_sub = ?', args: [sub] })).rows[0];
+      }
+
+      await acceptInvitations(user.id, user.email);
+      logger.info('login_succeeded', { userId: user.id, method: 'google' });
+      return { user, ...(await createSession(user.id, client)) };
+    },
 
     async register({ name, email, password }, client) {
       await limiter.enforce(`register:ip:${client.ip}`, config.limits.registerPerIp);
@@ -290,9 +342,16 @@ export function createAuthService({ db, config, mailer, limiter, logger }) {
     },
 
     /** Deletes the account, the documents it owns and every trace of its access to other documents. */
-    async deleteAccount(user, { password }) {
+    async deleteAccount(user, { password, confirmEmail }) {
       await limitPasswordChecks(user.id);
-      if (!(await verifyPassword(password, user.pw_hash))) fail(403, 'invalid_credentials', 'Password is incorrect');
+      if (user.pw_hash === NO_PASSWORD) {
+        // Google-only accounts have no password to re-enter, so they confirm by typing their email.
+        if ((confirmEmail || '').trim().toLowerCase() !== user.email) {
+          fail(403, 'invalid_credentials', 'Type your email address exactly to confirm');
+        }
+      } else if (!(await verifyPassword(password || '', user.pw_hash))) {
+        fail(403, 'invalid_credentials', 'Password is incorrect');
+      }
       const owned = 'SELECT id FROM documents WHERE owner_id = ?';
       await db.batch(
         [

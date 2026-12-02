@@ -21,6 +21,12 @@ const envSchema = z.object({
     .default(24 * 7),
   RESEND_API_KEY: z.string().optional(),
   MAIL_FROM: z.string().optional(),
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).optional(),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
   VERCEL: z.string().optional(),
   VERCEL_PROJECT_PRODUCTION_URL: z.string().optional(),
 });
@@ -48,6 +54,18 @@ export function loadConfig(env = process.env, overrides = {}) {
   if (e.RESEND_API_KEY && !e.MAIL_FROM) {
     throw new Error('Invalid environment configuration: MAIL_FROM is required with RESEND_API_KEY');
   }
+  const pairs = [
+    ['SMTP_USER', 'SMTP_PASS'],
+    ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'],
+  ];
+  for (const [a, b] of pairs) {
+    if (Boolean(e[a]) !== Boolean(e[b])) {
+      throw new Error(`Invalid environment configuration: ${a} and ${b} must be set together`);
+    }
+  }
+  const smtp = e.SMTP_USER
+    ? { host: e.SMTP_HOST || 'smtp.gmail.com', port: e.SMTP_PORT || 465, user: e.SMTP_USER, pass: e.SMTP_PASS }
+    : null;
 
   // Serverless file systems are read-only except /tmp, and /tmp does not survive a cold start.
   const fileUrl = `file:${e.DATABASE_FILE || (onVercel ? '/tmp/draftboard.db' : 'data/draftboard.db')}`;
@@ -68,10 +86,12 @@ export function loadConfig(env = process.env, overrides = {}) {
     trustProxy: e.TRUST_PROXY ?? (onVercel ? 1 : 0),
     logLevel: e.LOG_LEVEL ?? (isTest ? 'silent' : 'info'),
     sessionTtlMs: e.SESSION_TTL_HOURS * 3600 * 1000,
-    mail: { resendApiKey: e.RESEND_API_KEY, from: e.MAIL_FROM },
+    mail: { resendApiKey: e.RESEND_API_KEY, smtp, from: e.MAIL_FROM || e.SMTP_USER },
     // With real email delivery, an invitation only turns into access once the invited address is
     // confirmed. Without it nobody could confirm, so access is granted at registration instead.
-    invitesRequireVerifiedEmail: Boolean(e.RESEND_API_KEY),
+    invitesRequireVerifiedEmail: Boolean(e.RESEND_API_KEY || smtp),
+    // "Continue with Google". Off unless both values are set.
+    google: e.GOOGLE_CLIENT_ID ? { clientId: e.GOOGLE_CLIENT_ID, clientSecret: e.GOOGLE_CLIENT_SECRET } : null,
     // scrypt cost. N=2^15, r=8, p=3 is one of the OWASP-recommended parameter sets.
     password: { N: 2 ** 15, r: 8, p: 3 },
     limits: {
@@ -83,6 +103,7 @@ export function loadConfig(env = process.env, overrides = {}) {
       sharePerUser: { limit: 60, windowSec: 60 * 60 },
       verificationPerUser: { limit: 5, windowSec: 60 * 60 },
       passwordCheckPerUser: { limit: 10, windowSec: 15 * 60 },
+      googlePerIp: { limit: 30, windowSec: 15 * 60 },
     },
     uploads: { maxFileBytes: 2 * 1024 * 1024, maxExpandedBytes: 50 * 1024 * 1024 },
     documents: { maxContentChars: 500_000, maxVersions: 50, versionWindowMs: 5 * 60 * 1000, trashRetentionDays: 30 },

@@ -32,7 +32,15 @@ test('registration creates an account, signs in, and never returns the password 
   const c = app.client();
   const res = await c.post('/auth/register', NEW_USER);
   assert.equal(res.status, 201);
-  assert.deepEqual(Object.keys(res.body.user).sort(), ['createdAt', 'email', 'emailVerified', 'id', 'name']);
+  assert.deepEqual(Object.keys(res.body.user).sort(), [
+    'createdAt',
+    'email',
+    'emailVerified',
+    'googleLinked',
+    'hasPassword',
+    'id',
+    'name',
+  ]);
   assert.equal(res.body.user.emailVerified, false);
   assert.match(res.headers.getSetCookie()[0], /HttpOnly/i);
   assert.match(res.headers.getSetCookie()[0], /SameSite=Lax/i);

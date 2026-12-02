@@ -139,6 +139,22 @@ export const migrations = [
       `CREATE INDEX documents_trashed ON documents(deleted_at) WHERE deleted_at IS NOT NULL`,
     ],
   },
+  {
+    id: 6,
+    name: 'google_sign_in',
+    statements: [
+      // Google's stable account id. Emails can change at Google; the subject never does.
+      `ALTER TABLE users ADD COLUMN google_sub TEXT`,
+      `CREATE UNIQUE INDEX users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL`,
+      // One row per sign-in attempt in flight. state is stored hashed and used once.
+      `CREATE TABLE oauth_states (
+         state_hash TEXT PRIMARY KEY,
+         code_verifier TEXT NOT NULL,
+         nonce TEXT NOT NULL,
+         return_to TEXT,
+         expires_at TEXT NOT NULL)`,
+    ],
+  },
 ];
 
 /**

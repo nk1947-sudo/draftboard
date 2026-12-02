@@ -463,9 +463,13 @@ export function createDocumentService({ db, config, mailer, limiter, logger }) {
           kind: 'invitation',
           subject: `${user.name} invited you to "${doc.title}" on Draftboard`,
           text: `${user.name} invited you to ${role === 'editor' ? 'edit' : 'view'} "${doc.title}".\n\n${
-            account
-              ? 'Confirm your email address in Draftboard (Settings, Send confirmation email) to open it:'
-              : 'Create a Draftboard account with this email address to open it:'
+            config.google
+              ? `Open the link and choose "Continue with Google" with this address${
+                  account ? ', or confirm your email address in Draftboard' : ', or create an account with it'
+                }:`
+              : account
+                ? 'Confirm your email address in Draftboard (Settings, Send confirmation email) to open it:'
+                : 'Create a Draftboard account with this email address to open it:'
           }\n${link}\n`,
         });
         return { type: 'invitation', email, role };
