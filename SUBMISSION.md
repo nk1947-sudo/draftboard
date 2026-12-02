@@ -65,7 +65,9 @@ role change, revoke, leave, ownership transfer. Version history with preview and
 Conflict detection and resolution. Registration, sign in, password change and reset, session
 management, account deletion, Continue with Google, emailed invitations. 94 server tests and 21 browser tests pass.
 
-**Deliberately not built:** real-time co-editing with live cursors, comments, tables and images
+**Live co-editing:** two or more people in one document see each other's typing, cursors and presence live. Checked on the live site on 2026-12-01 with two browsers in one document: each person's typing appeared for the other in 113 to 144 ms, simultaneous edits at both ends of the text merged into identical content, remote cursors and the live badge showed, no conflict dialog appeared, and the merged text was saved to the database.
+
+**Deliberately not built:** comments, tables and images
 in documents. Reasons are in `docs/ARCHITECTURE_DECISIONS.md` (ADR-7 and ADR-12).
 
 **Checked by hand on the live site:** Google sign-in (the Google app is in Testing mode, so only the owner's test accounts can use it; reviewers use the demo accounts) and email delivery through Gmail. The Docker image is built and health-checked in CI only.

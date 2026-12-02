@@ -94,7 +94,11 @@ read: one forgotten read path becomes a stored XSS.
 **Cost.** The stored HTML uses the editor's flat list encoding. `toSemanticHtml` converts it to
 standard nested lists for export. A plain-text copy (`content_text`) is kept beside it for search.
 
-## ADR-7: Optimistic concurrency with conflict resolution. No real-time co-editing
+## ADR-7: Optimistic concurrency with conflict resolution, then live co-editing
+
+**Update.** Live co-editing was added later without giving up the serverless deployment: the live connections are held by Liveblocks, a hosted service, and edits are merged with Yjs (a CRDT). The server never hands out a general key. For each document it issues a token for that one room, with permissions from the same `getAccess` check as every other operation: editors write, viewers only watch (`src/services/collab.js`). The HTML in the database stays the stored format; each editor's autosave writes the merged text, and a version conflict during a live session is resolved by saving the merged text on top of the newer version. Without `LIVEBLOCKS_SECRET_KEY` the app runs exactly as described below. Checked on the live site on 2026-12-01 with two browsers in one document: each person's typing appeared for the other in 113 to 144 ms, simultaneous edits at both ends of the text merged into identical content, remote cursors and the live badge showed, no conflict dialog appeared, and the merged text was saved to the database. Known limit: if two people open a never-shared document for the very first time at the same instant, both may copy the saved text into the empty room.
+
+**Original decision, which still applies when live editing is off:**
 
 **Context.** The brief for this work asks for real-time collaboration (a CRDT such as Yjs, live
 cursors, presence) if it is justified, and says not to fake it with polling.

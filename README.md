@@ -29,6 +29,7 @@ More screenshots: [landing](docs/screenshots/landing.png), [editor](docs/screens
   or PDF through the print dialog
 
 **Collaboration**
+- **Live co-editing**: several people type in the same document at once and see each other's changes, cursors and presence as they happen (Yjs through Liveblocks). Viewers watch live but cannot change anything
 - Share by email as viewer or editor. Change roles, remove people, leave a document
 - Invite an address that has no account yet. Access starts when that person signs up
 - Transfer ownership to a collaborator
@@ -47,7 +48,7 @@ More screenshots: [landing](docs/screenshots/landing.png), [editor](docs/screens
 - CSRF protection, rate limiting, strict Content-Security-Policy, HTML allowlist sanitising,
   upload validation. See [docs/SECURITY.md](docs/SECURITY.md)
 
-**Not included.** Real-time co-editing with live cursors, comments, tables and images in
+**Not included.** Comments, tables and images in
 documents. The reasons are in [docs/ARCHITECTURE_DECISIONS.md](docs/ARCHITECTURE_DECISIONS.md).
 
 ## Tech stack
@@ -119,6 +120,7 @@ to start with a clear message if one is invalid.
 | `RESEND_API_KEY` | none | Alternative email delivery through Resend |
 | `MAIL_FROM` | `SMTP_USER` | Sender address |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | none | Turns on "Continue with Google" |
+| `LIVEBLOCKS_SECRET_KEY` | none | Turns on live co-editing (secret key only; the public key is not used) |
 | `TRUST_PROXY` | `0`, `1` on Vercel | Number of reverse proxies in front of the app |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`, `silent` |
 | `SESSION_TTL_HOURS` | `168` | Session lifetime |

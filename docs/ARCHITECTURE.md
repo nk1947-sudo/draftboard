@@ -152,7 +152,7 @@ Nine tables. See `DATABASE.md` for the schema, the ER diagram, indexes, migratio
 
 ## What this design does not do
 
-- Real-time co-editing. See ADR-7.
+- Real-time co-editing on its own servers. Live editing goes through Liveblocks (ADR-7).
 - Horizontal write scaling. One SQLite or libSQL database. See ADR-10.
 - Background jobs. Housekeeping runs at startup and on a timer in the long-running process.
   On serverless it runs at cold start only.

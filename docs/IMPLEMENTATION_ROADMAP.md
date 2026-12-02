@@ -99,11 +99,15 @@ the development machine (the Docker daemon was not running there), so CI is the 
 README, architecture, decisions, API, database, security, threat model, testing, deployment,
 operations, contributing, and this roadmap.
 
+## Added after the first submission plan
+
+- Continue with Google and email delivery through Gmail SMTP.
+- Live co-editing with Yjs through Liveblocks (ADR-7). Checked on the live site on 2026-12-01 with two browsers in one document: each person's typing appeared for the other in 113 to 144 ms, simultaneous edits at both ends of the text merged into identical content, remote cursors and the live badge showed, no conflict dialog appeared, and the merged text was saved to the database.
+
 ## Not done, and why
 
 | Item | Reason | What it would take |
 |---|---|---|
-| Real-time co-editing, presence, live cursors | Needs a stateful WebSocket service, which the serverless deployment target cannot host. ADR-7 | A long-running host, a Yjs provider, CRDT storage. Two to three weeks |
 | Tables and images in documents | Not possible to do properly with the current editor in the time available. ADR-12 | An editor with a real table model, plus image storage and export handling |
 | Server-side PDF | Needs a headless browser. ADR-13 | A rendering service outside the serverless function |
 | Multi-factor authentication | Out of scope for this pass | TOTP enrolment, recovery codes, a second step at sign-in |

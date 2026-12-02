@@ -81,7 +81,7 @@ was found.
 - A role check ran after a state check, returning 409 where 403 was correct.
 
 **Rejected at the design stage**
-- Real-time co-editing "simulated" with polling. Either do it properly or not at all (ADR-7).
+- Real-time co-editing "simulated" with polling. Live editing was later built properly, with a CRDT (Yjs) and a hosted live-connection service, after the deployment constraint was worked around (ADR-7).
 - Tables and images through the editor's experimental modules (ADR-12).
 - An in-memory rate limiter, which does nothing on serverless (ADR-5).
 - A front-end framework and build step for five screens (ADR-11).
