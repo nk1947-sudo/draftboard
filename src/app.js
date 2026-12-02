@@ -11,6 +11,7 @@ import { createLogger } from './logger.js';
 import { createAuthService } from './services/auth.js';
 import { createDocumentService } from './services/documents.js';
 import { createGoogleAuth } from './services/google.js';
+import { createCollabService } from './services/collab.js';
 import { createMailer } from './services/mailer.js';
 import { createRateLimiter } from './services/rateLimiter.js';
 
@@ -30,6 +31,7 @@ export function createApp({
   logger = createLogger(config.logLevel),
   mailer = createMailer(config, logger),
   googleFetch = fetch,
+  collabFetch = fetch,
 }) {
   const cookie = sessionCookie(config);
 
@@ -37,10 +39,12 @@ export function createApp({
   const ready = Promise.resolve(db).then((client) => {
     const limiter = createRateLimiter(client);
     const authService = createAuthService({ db: client, config, mailer, limiter, logger });
+    const docsService = createDocumentService({ db: client, config, mailer, limiter, logger });
     return {
       db: client,
       auth: authService,
-      docs: createDocumentService({ db: client, config, mailer, limiter, logger }),
+      docs: docsService,
+      collab: config.collab ? createCollabService({ config, docs: docsService, logger, fetchImpl: collabFetch }) : null,
       google: config.google
         ? createGoogleAuth({ db: client, config, auth: authService, limiter, logger, fetchImpl: googleFetch })
         : null,
@@ -61,6 +65,7 @@ export function createApp({
   const auth = lazy('auth');
   const docs = lazy('docs');
   const google = lazy('google');
+  const collab = lazy('collab');
 
   const app = express();
   app.disable('x-powered-by');
@@ -76,7 +81,8 @@ export function createApp({
           // The editor positions tooltips and sets list counters with inline style attributes.
           styleSrc: ["'self'", "'unsafe-inline'"],
           imgSrc: ["'self'", 'data:'],
-          connectSrc: ["'self'"],
+          // Live co-editing connects to Liveblocks over HTTPS and WebSocket.
+          connectSrc: ["'self'", 'https://api.liveblocks.io', 'wss://api.liveblocks.io'],
           fontSrc: ["'self'"],
           objectSrc: ["'none'"],
           baseUri: ["'self'"],
@@ -133,7 +139,7 @@ export function createApp({
   api.use(loadSession(auth, cookie));
   api.use(csrfProtection);
   api.use(authRoutes({ auth, google, config, cookie }));
-  api.use('/documents', documentRoutes({ docs, config }));
+  api.use('/documents', documentRoutes({ docs, collab, config }));
 
   app.use('/api', api);
   app.use('/api', notFoundHandler);

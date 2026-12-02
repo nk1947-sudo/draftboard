@@ -72,6 +72,7 @@ export const session = {
     this.user = data.user;
     this.demo = data.demo;
     this.googleEnabled = Boolean(data.googleEnabled);
+    this.collabEnabled = Boolean(data.collabEnabled);
     return data;
   },
 };

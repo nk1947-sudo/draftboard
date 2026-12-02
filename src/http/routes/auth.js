@@ -17,6 +17,7 @@ export function authRoutes({ auth, google, config, cookie }) {
       csrfToken: req.session?.csrfToken ?? null,
       demo,
       googleEnabled: Boolean(config.google),
+      collabEnabled: Boolean(config.collab),
     });
   });
 

@@ -27,6 +27,7 @@ const envSchema = z.object({
   SMTP_PASS: z.string().optional(),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
+  LIVEBLOCKS_SECRET_KEY: z.string().startsWith('sk_', 'must be a Liveblocks secret key (sk_...)').optional(),
   VERCEL: z.string().optional(),
   VERCEL_PROJECT_PRODUCTION_URL: z.string().optional(),
 });
@@ -92,6 +93,8 @@ export function loadConfig(env = process.env, overrides = {}) {
     invitesRequireVerifiedEmail: Boolean(e.RESEND_API_KEY || smtp),
     // "Continue with Google". Off unless both values are set.
     google: e.GOOGLE_CLIENT_ID ? { clientId: e.GOOGLE_CLIENT_ID, clientSecret: e.GOOGLE_CLIENT_SECRET } : null,
+    // Live co-editing through Liveblocks. Off unless the secret key is set.
+    collab: e.LIVEBLOCKS_SECRET_KEY ? { secret: e.LIVEBLOCKS_SECRET_KEY } : null,
     // scrypt cost. N=2^15, r=8, p=3 is one of the OWASP-recommended parameter sets.
     password: { N: 2 ** 15, r: 8, p: 3 },
     limits: {

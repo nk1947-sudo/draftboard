@@ -613,6 +613,30 @@ dialog.dialog::backdrop {
   font-size: var(--fs-sm);
   flex-wrap: wrap;
 }
+.live-people {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  padding: 0 var(--s-2);
+  border-radius: 999px;
+  background: var(--success-soft);
+  color: var(--success);
+  white-space: nowrap;
+}
+.live-people .avatar {
+  width: 1.5rem;
+  height: 1.5rem;
+  font-size: 0.65rem;
+}
+.live-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: #1f9d55;
+}
+.ql-cursor-flag {
+  font-family: var(--font);
+}
 .btn.google {
   background: #fff;
   color: #1f1f1f;

@@ -17,6 +17,7 @@ import {
   stateBlock,
   toast,
 } from '../ui.js';
+import { loadCollab, startLiveSession } from '../collab.js';
 import { exportItems } from './dashboard.js';
 import { openShareDialog } from './share.js';
 
@@ -96,7 +97,12 @@ export async function editorView(docId) {
   let saveTimer;
   let draftTimer;
 
+  let live = null; // the live co-editing session, when enabled and connected
+
   // ---------- editor ----------
+  // Live co-editing libraries are loaded only when the server has it enabled. If they cannot be
+  // loaded, the editor works exactly as it does without them.
+  const collabLib = await loadCollab().catch(() => null);
   const editorHost = el('div');
   const paper = el('div', { class: 'paper' }, editorHost);
   const quill = new Quill(editorHost, {
@@ -104,7 +110,7 @@ export async function editorView(docId) {
     placeholder: canEdit ? 'Start writing...' : '',
     readOnly: !canEdit,
     formats: FORMATS,
-    modules: { toolbar: canEdit ? TOOLBAR : false },
+    modules: { toolbar: canEdit ? TOOLBAR : false, ...(collabLib ? { cursors: true } : {}) },
   });
   // Stored HTML goes through Quill's own converter, so only formats Quill knows can ever render.
   const load = (html) => {
@@ -151,6 +157,34 @@ export async function editorView(docId) {
       }
     },
   });
+
+  // Who else has this document open right now (live co-editing only).
+  const livePeople = el('div', {
+    class: 'live-people',
+    hidden: true,
+    attrs: { role: 'status', 'aria-live': 'polite' },
+  });
+  const renderLivePeople = (people) => {
+    livePeople.hidden = !live && people.length === 0;
+    livePeople.replaceChildren(
+      el('span', { class: 'live-dot', attrs: { 'aria-hidden': 'true' } }),
+      el('span', { class: 'small', text: people.length ? `Live · ${people.length} here` : 'Live' }),
+      ...people
+        .slice(0, 4)
+        .map((p) =>
+          el('span', {
+            class: 'avatar',
+            text: initials(p.name),
+            title: `${p.name} is here`,
+            style: `background:${p.color};color:#fff`,
+          }),
+        ),
+    );
+    livePeople.setAttribute(
+      'aria-label',
+      people.length ? `Editing live with ${people.map((p) => p.name).join(', ')}` : 'Live editing connected',
+    );
+  };
 
   const avatars = el('div', { class: 'avatars hide-sm' });
   const renderAvatars = () => {
@@ -298,7 +332,12 @@ export async function editorView(docId) {
       })
       .catch((err) => {
         dirty = true;
-        if (err.code === 'version_conflict') {
+        if (err.code === 'version_conflict' && live) {
+          // Live: everyone's edits are already merged into this editor, so the newest save
+          // simply becomes the base and this content is saved on top of it.
+          baseVersion = err.details.version;
+          saveTimer = setTimeout(save, 0);
+        } else if (err.code === 'version_conflict') {
           conflict = err.details;
           setStatus('Not saved: newer version exists', 'error');
           showBanner(
@@ -470,7 +509,15 @@ export async function editorView(docId) {
       }),
     );
   }
-  offerDraft();
+  // ---------- live co-editing ----------
+  if (collabLib) {
+    live = await startLiveSession({ docId, quill, onPeers: renderLivePeople }).catch(() => null);
+    if (live) {
+      renderLivePeople([]);
+      clearDraft(); // the shared live text replaces the per-browser draft
+    }
+  }
+  if (!live) offerDraft();
 
   // ---------- history panel ----------
   let panel = null;
@@ -576,6 +623,7 @@ export async function editorView(docId) {
     const version = await api(`${path}/versions/${v.id}`);
     if (!preview) preview = { delta: quill.getContents() };
     preview.id = v.id;
+    live?.pause(); // show the old version without sending it to anyone
     quill.setContents(quill.clipboard.convert({ html: version.content }), 'silent');
     quill.enable(false);
     showBanner(
@@ -592,6 +640,7 @@ export async function editorView(docId) {
           baseVersion = restored.version;
           preview = null;
           load(restored.content);
+          live?.replaceWith(quill.getContents()); // everyone in the document sees the restore
           quill.enable(canEdit);
           hideBanner();
           setStatus('All changes saved', 'saved');
@@ -608,6 +657,7 @@ export async function editorView(docId) {
     if (!preview) return;
     quill.setContents(preview.delta, 'silent');
     preview = null;
+    live?.resume();
     quill.enable(canEdit);
     hideBanner();
     refreshPanel();
@@ -647,6 +697,7 @@ export async function editorView(docId) {
       title,
       status,
       el('span', { class: `badge ${doc.role} hide-sm`, text: ROLE_LABEL[doc.role] }),
+      livePeople,
       avatars,
       star,
       historyButton,
@@ -666,6 +717,7 @@ export async function editorView(docId) {
     async leave() {
       if (preview) exitPreview();
       await flush();
+      live?.stop();
       document.removeEventListener('visibilitychange', onHidden);
       clearTimeout(saveTimer);
       return true;

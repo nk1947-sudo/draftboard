@@ -4,7 +4,7 @@ import { fail } from '../errors.js';
 import { requireAuth } from '../middleware.js';
 import * as s from '../schemas.js';
 
-export function documentRoutes({ docs, config }) {
+export function documentRoutes({ docs, collab, config }) {
   const router = Router();
   router.use(requireAuth);
 
@@ -49,6 +49,12 @@ export function documentRoutes({ docs, config }) {
   router.delete('/:id/permanent', doc, async (req, res) => {
     await docs.deletePermanently(req.user, req.valid.params.id);
     res.json({ ok: true });
+  });
+
+  // A token for this document's live editing room, with the caller's role. Off unless configured.
+  router.post('/:id/collab-token', doc, async (req, res) => {
+    if (!config.collab) fail(404, 'not_found', 'Live editing is not enabled');
+    res.json(await collab.authorize(req.user, req.valid.params.id));
   });
 
   router.post('/:id/duplicate', doc, async (req, res) => {
