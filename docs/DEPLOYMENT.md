@@ -31,6 +31,35 @@ later can, so this kind of break does not show up locally. It happened once: `sa
 `sanitize-html`. A unit test loads `api/index.js` with `--no-experimental-require-module`, which
 reproduces Vercel's behaviour, so a dependency upgrade that reintroduces the problem fails CI.
 
+## Optional: Continue with Google and real emails
+
+Both are off until their variables are set, and removing the variables turns them off again
+without a code change.
+
+**Google sign-in**
+1. Google Cloud Console, new project. APIs and Services, OAuth consent screen: External, app name,
+   support email, scopes `openid`, `email`, `profile` only. Publish the app (these basic scopes need
+   no Google review; in Testing mode only listed test users can sign in).
+2. Credentials, Create credentials, OAuth client ID, type Web application. Authorized redirect
+   URIs, exactly: `https://<your-domain>/api/auth/google/callback` and, for local use,
+   `http://localhost:3000/api/auth/google/callback`.
+3. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in Vercel and redeploy.
+4. Check: `/api/session` returns `"googleEnabled": true` and the sign-in page shows the button.
+   Preview deployments have other host names; Google only accepts registered redirect URIs, so
+   sign in on the production domain or register the preview URL as well.
+
+**Email through Gmail**
+1. Turn on 2-Step Verification for the Gmail account, then create an app password at
+   https://myaccount.google.com/apppasswords.
+2. Set `SMTP_USER` (the Gmail address), `SMTP_PASS` (the app password) and optionally `MAIL_FROM`
+   (`Draftboard <address>`) in Vercel and redeploy.
+3. Check: share a document with an address you can read. The logs show `mail_sent` with
+   `kind: "invitation"` or `"share_notice"`; a failure logs `mail_send_failed` with the reason.
+   Gmail allows about 500 messages a day from a personal account.
+
+With email configured, an invitation to an address only becomes access after that address is
+proven: by signing in with Google, or by the confirmation link for a password account.
+
 ## Path 1: Vercel and Turso
 
 ```mermaid

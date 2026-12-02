@@ -38,6 +38,9 @@ More screenshots: [landing](docs/screenshots/landing.png), [editor](docs/screens
   The second person chooses to keep theirs, take the newer one, or save a separate copy
 
 **Accounts and security**
+- **Continue with Google**: someone a document was shared with opens the emailed link, signs in
+  with Google, and lands in the document. Google proves the address, so the invitation turns into
+  access at once
 - Registration, sign in, sign out, password change, password reset by emailed link, email
   confirmation, account deletion
 - Server-side sessions that can be listed and revoked per device
@@ -111,7 +114,11 @@ to start with a clear message if one is invalid.
 | `DATABASE_FILE` | `data/draftboard.db` | Path of the local SQLite file |
 | `SEED_DEMO_DATA` | `true` outside production, `false` in production | Creates the demo accounts above |
 | `APP_URL` | derived on Vercel | Public URL used in emailed links |
-| `RESEND_API_KEY`, `MAIL_FROM` | none | Email delivery. Without them production sends nothing and logs a warning |
+| `SMTP_USER`, `SMTP_PASS` | none | Email delivery over SMTP (Gmail with an app password by default). Without any mail settings production sends nothing and logs a warning |
+| `SMTP_HOST`, `SMTP_PORT` | `smtp.gmail.com`, `465` | SMTP server |
+| `RESEND_API_KEY` | none | Alternative email delivery through Resend |
+| `MAIL_FROM` | `SMTP_USER` | Sender address |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | none | Turns on "Continue with Google" |
 | `TRUST_PROXY` | `0`, `1` on Vercel | Number of reverse proxies in front of the app |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`, `silent` |
 | `SESSION_TTL_HOURS` | `168` | Session lifetime |
@@ -121,9 +128,9 @@ There is no session secret to configure: sessions are random tokens stored hashe
 ## Tests
 
 ```bash
-npm test                # unit + integration (81 tests)
+npm test                # unit + integration (94 tests)
 npm run test:coverage   # same, with a coverage report and an 80% threshold
-npm run test:e2e        # Playwright: 19 desktop tests + 1 mobile test, including accessibility scans
+npm run test:e2e        # Playwright: 20 desktop tests + 1 mobile test, including accessibility scans
 npm run lint            # ESLint
 npm run format:check    # Prettier
 npm run check           # lint + format check + unit and integration tests
