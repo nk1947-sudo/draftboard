@@ -136,4 +136,4 @@ Boundaries and what crosses them:
 5. Sharing can be used to send unsolicited mail and to test whether an address has an account, at up to 60 calls per hour per account.
 6. Availability depends on an edge rate limiter that is not part of this repository, and on a single database.
 7. Backups and restore rely on platform features that have not been exercised.
-8. Accounts that use Google sign-in are as secure as the Google account behind them. The real round trip with Google and real delivery through Gmail SMTP have not been exercised from the development machine; the owner is to check both on the live deployment.
+8. Accounts that use Google sign-in are as secure as the Google account behind them. The Google sign-in round trip and Gmail SMTP delivery were checked by hand on the live deployment; the automated suites use fakes for both.

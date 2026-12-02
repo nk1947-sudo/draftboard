@@ -115,7 +115,7 @@ operations, contributing, and this roadmap.
 
 ## Not verified
 
-- Email delivery through Resend. Not configured on the live site. Tests use an in-memory outbox.
+- Email delivery through Resend. Not configured; the live site sends through Gmail SMTP, which was checked by hand along with Google sign-in.
 - The automated test suites run on the local SQLite driver. The hosted Turso database was checked
   by a scripted run of the main flows against the live site (https://draftboard-psi.vercel.app), not by the full suites.
 - The Docker image has only been built and health-checked in CI, never run by hand.

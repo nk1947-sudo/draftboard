@@ -63,14 +63,12 @@ search, trash and restore. Rich text formatting. Import of `.txt`, `.md`, `.docx
 Word, Markdown, HTML, text and PDF (print). Sharing with viewer and editor roles, invitations,
 role change, revoke, leave, ownership transfer. Version history with preview and restore.
 Conflict detection and resolution. Registration, sign in, password change and reset, session
-management, account deletion. 81 server tests and 20 browser tests pass.
+management, account deletion, Continue with Google, emailed invitations. 94 server tests and 21 browser tests pass.
 
 **Deliberately not built:** real-time co-editing with live cursors, comments, tables and images
 in documents. Reasons are in `docs/ARCHITECTURE_DECISIONS.md` (ADR-7 and ADR-12).
 
-**Implemented but not verified in a real environment:** email delivery (password reset,
-confirmation and share notices need a mail provider key; without one the review deployment
-sends no email), and the Docker image. See `docs/IMPLEMENTATION_ROADMAP.md`.
+**Checked by hand on the live site:** Google sign-in (the Google app is in Testing mode, so only the owner's test accounts can use it; reviewers use the demo accounts) and email delivery through Gmail. The Docker image is built and health-checked in CI only.
 
 **Next with more time:** real-time editing on a long-running host, tables and images with a
 different editor model, multi-factor authentication, full-text search index.

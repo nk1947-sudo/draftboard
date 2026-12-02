@@ -19,7 +19,7 @@ Read this before relying on the steps below.
 - The Docker image has not been built or run on the development machine. The `docker` job in
   `.github/workflows/ci.yml` builds it and waits for `/api/ready`; that job is the only check of it.
 - No staging environment has been created.
-- Email delivery through Resend is not configured on the live site and has not been tested.
+- **Google sign-in and Gmail SMTP: configured and checked** on the live site. Checked on the live deployment on 2026-12-01: an invitation sent by the demo user Alice was delivered through Gmail SMTP to the invited Gmail address, and opening its link and choosing Continue with Google signed that person in and opened the document with the shared role. The Google app is in Testing mode, so only the listed test users can use Google sign-in; publishing it needs a privacy policy page. Resend is not configured.
 
 ## Known pitfall: CommonJS packages that load ES-only dependencies
 

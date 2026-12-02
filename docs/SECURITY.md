@@ -296,7 +296,7 @@ On any port other than 465 the connection starts in plain text and must upgrade 
 
 `send()` never throws, whichever transport is used. An SMTP error, a non-2xx response from Resend, a network error and a timeout are all caught and logged as `mail_send_failed` with only the message `kind` and the error message, and the request that triggered the mail continues. A mail outage therefore does not fail registration, sharing or a reset request. The cost is that the caller is not told the mail was not delivered.
 
-Neither real transport has been verified from the development machine. Delivery through Gmail SMTP has not been exercised; it is to be checked by the owner on the live deployment. Delivery through Resend has never been run against the real service, because no API key was available. The reset and verification flows are covered by tests using the in-memory mailer. Failure handling is covered by a test that stubs `fetch` for Resend and by a test that points the SMTP transport at a closed local port (`test/integration/google.test.js`).
+Gmail SMTP delivery works on the live deployment. Checked on the live deployment on 2026-12-01: an invitation sent by the demo user Alice was delivered through Gmail SMTP to the invited Gmail address, and opening its link and choosing Continue with Google signed that person in and opened the document with the shared role. Delivery through Resend has not been exercised: no API key was available.
 
 ### Invitations and email verification
 
@@ -358,9 +358,9 @@ The takeover rule exists to stop pre-account hijacking: someone who registers a 
 - Account deletion is confirmed with the account's email address (`confirmEmail`) instead of a password, under `passwordCheckPerUser`. An account that has a password cannot use `confirmEmail` instead.
 - The password reset flow is not blocked for these accounts, so the owner of the mailbox can set a password through a reset link.
 
-### Not verified
+### Checked by hand, not by the automated suites
 
-The tests replace Google's token endpoint with a fake injected through `createApp({ googleFetch })` (`test/integration/google.test.js`). The real round trip with Google has not been exercised from the development machine; it is to be checked by the owner on the live deployment.
+The tests replace Google's token endpoint with a fake injected through `createApp({ googleFetch })` (`test/integration/google.test.js`), so the automated suites never contact Google. The real round trip was checked by hand: Checked on the live deployment on 2026-12-01: an invitation sent by the demo user Alice was delivered through Gmail SMTP to the invited Gmail address, and opening its link and choosing Continue with Google signed that person in and opened the document with the shared role.
 
 ## Dependency scanning
 
@@ -373,7 +373,6 @@ Dependencies are pinned by `package-lock.json`. Known vulnerabilities are checke
 - Without SMTP or `RESEND_API_KEY`, access granted to an email address goes to whoever registers that address first, whether they register before or after the document is shared.
 - `invitesRequireVerifiedEmail` is switched on by the presence of SMTP or Resend credentials, not by working delivery. Neither real delivery through Gmail SMTP nor delivery through Resend has been verified, and the mailer does not report failures to the caller, so misconfigured credentials leave invitations pending with no visible error.
 - `SMTP_PASS` is a long-lived credential for the sending mailbox (a Gmail app password by default). Whoever obtains it can send mail as that address. Rotation is a manual operation.
-- The Google sign-in round trip with the real Google service has not been exercised from the development machine.
 - Google sign-in trusts Google's account security. Whoever controls the Google account for an address can sign in to the matching Draftboard account, including one that also has a password, and there is no Draftboard-side second factor.
 - When Google sign-in takes over an unverified account, the account's documents, shares and display name stay as the earlier registrant left them; only the password, sessions and tokens are removed.
 - A sign-in attempt for an account without a password returns faster than for an unknown email, because no scrypt run happens, so response time can reveal that such an account exists.

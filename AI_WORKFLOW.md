@@ -106,7 +106,7 @@ Stated plainly, because a claim without a check is not worth much:
 
 - The full automated suites against the hosted database. They run on the local SQLite driver;
   the live site was checked with a shorter scripted run.
-- Real email delivery. It is not configured on the live site. Tests use an in-memory outbox.
+- Google sign-in and email delivery by the automated suites, which use fakes for Google and the mail server. Both were checked by hand on the live site: a real invitation email arrived and its link plus Continue with Google opened the shared document.
 - Word export on the live site. It is covered by local tests only.
 - The Docker image by hand. It is built and health-checked by the CI job only.
 - Browsers other than Chromium.

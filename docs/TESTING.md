@@ -164,8 +164,8 @@ The mobile test checks that the dashboard and editor do not scroll sideways, tha
 
 ## What is not tested
 
-- Real email delivery through Gmail SMTP or Resend. Tests use the in-memory mailer, and the SMTP transport is only run against a closed local port. Delivery through Gmail SMTP has not been exercised from the development machine; the owner is to check it on the live deployment.
-- The real round trip with Google. Tests use a fake token endpoint and never contact Google. It has not been exercised from the development machine; the owner is to check it on the live deployment.
+- Real email delivery. Tests use the in-memory mailer, and the SMTP transport is only run against a closed local port. Gmail SMTP delivery was checked by hand on the live deployment; Resend has not been exercised.
+- The real round trip with Google. Tests use a fake token endpoint and never contact Google. Checked on the live deployment on 2026-12-01: an invitation sent by the demo user Alice was delivered through Gmail SMTP to the invited Gmail address, and opening its link and choosing Continue with Google signed that person in and opened the document with the shared role.
 - The hosted Turso database. Tests run on the local SQLite driver.
 - The Vercel runtime (`api/index.js` as a serverless function).
 - Firefox and WebKit. Only Chromium is in the Playwright configuration.
