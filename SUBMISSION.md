@@ -5,7 +5,7 @@
 ## Links
 
 - **Live product:** https://draftboard-psi.vercel.app
-- **Walkthrough video:** TODO(Kaustubh): paste the video URL (also in `VIDEO_URL.txt`)
+- **Walkthrough video:** https://youtu.be/ablagC1Rog8 (also in `VIDEO_URL.txt`)
 - **Source repository:** https://github.com/nk1947-sudo/draftboard
 
 ## Test accounts

@@ -113,6 +113,7 @@ Stated plainly, because a claim without a check is not worth much:
 
 ## My own review
 
-- **Deployment:** TODO(Kaustubh): one or two sentences on what you checked on the live URL.
-- **Code and behaviour:** TODO(Kaustubh): replace this line with what you read through and
-  tested by hand, in your own words, and anything you changed after reading the code.
+- **Deployment:** I deployed it on Vercel with a Turso database, set up the Google OAuth client and the
+  Gmail sender, and pulled the Vercel logs that identified the crash on the first deployment.
+- **Checked by hand:** on the live site I signed in with Google, received the invitation email and
+  opened the shared document from it, and recorded the walkthrough video using the live app.
