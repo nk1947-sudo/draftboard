@@ -32,7 +32,7 @@
     "mammoth": "^1.13.0",
     "marked": "^18.4.0",
     "multer": "^2.5.0",
-    "nodemailer": "^10.6.2",
+    "nodemailer": "^10.6.3",
     "sanitize-html": "2.18.2",
     "turndown": "^7.2.5",
     "zod": "^4.6.7"
